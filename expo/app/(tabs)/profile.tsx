@@ -19,13 +19,39 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const barClearance = useTabBarClearance();
-  const { state, setAppearanceMode, storageIssue } = useEmptyFaceState();
+  const { state, setAppearanceMode, storageIssue, signedIn, accountEmail, syncStatus } = useEmptyFaceState();
 
   return (
     <View className="flex-1 bg-background">
       <ScrollView contentContainerStyle={{ paddingTop: insets.top, paddingBottom: Platform.OS === "web" ? barClearance : 32 }}>
         <View className="px-5 pb-5 pt-1">
           <Text accessibilityRole="header" className="text-[28px] font-semibold tracking-tight">Profile</Text>
+        </View>
+
+        <View className="mb-8">
+          <Text className="px-5 pb-2 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Account</Text>
+          <Pressable
+            accessibilityRole="button"
+            className="min-h-[64px] flex-row items-center gap-3 px-5 active:bg-secondary"
+            onPress={() => router.push("/account")}
+          >
+            <SymbolView {...symbolProps(signedIn ? "person.crop.circle.fill" : "person.crop.circle", { android: "account_circle" })} size={24} tintColor={colors.primary} />
+            <View className="flex-1">
+              <Text className="font-medium">{signedIn ? accountEmail ?? "Signed in" : "Sign in to sync chats"}</Text>
+              <Text className={`mt-1 text-sm ${signedIn && syncStatus === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
+                {!signedIn
+                  ? "Keep your conversations on all your devices"
+                  : syncStatus === "failed"
+                    ? "Chats couldn’t sync"
+                    : syncStatus === "syncing"
+                      ? "Syncing chats…"
+                      : syncStatus === "unavailable"
+                        ? "Sync isn’t available in this preview"
+                        : "Chats are synced to your account"}
+              </Text>
+            </View>
+            <SymbolView {...symbolProps("chevron.right")} size={18} tintColor={colors.mutedForeground} />
+          </Pressable>
         </View>
 
         <View className="mb-8">
@@ -82,7 +108,7 @@ export default function ProfileScreen() {
             <SymbolView {...symbolProps("lock.fill")} size={24} tintColor={colors.mutedForeground} />
             <View className="flex-1">
               <Text className="font-medium">Conversation history</Text>
-              <Text className="mt-1 text-sm text-muted-foreground">Stays on this device; no account is required.</Text>
+              <Text className="mt-1 text-sm text-muted-foreground">{signedIn ? "Saved on this device and synced to your account." : "Stays on this device until you sign in to sync."}</Text>
             </View>
           </View>
           <Pressable

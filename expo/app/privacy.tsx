@@ -21,7 +21,12 @@ export default function DataPrivacyScreen() {
       <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 28 }}>
         <Text className="mb-3 text-[22px] font-semibold">Your data stays yours</Text>
         <Text className="text-[16px] leading-6 text-foreground">
-          EmptyFace stores conversations and appearance settings on this device. This version does not use an EmptyFace account or chat server.
+          EmptyFace stores conversations and appearance settings on this device. No account is needed to chat.
+        </Text>
+
+        <Text className="mb-2 mt-7 text-[17px] font-semibold">When you sign in</Text>
+        <Text className="text-[16px] leading-6 text-foreground">
+          Signing in is optional. If you do, your email address and your conversations are stored in your EmptyFace account so they appear on your other devices. Signing out removes them from this device. You can delete your account and every synced conversation at any time from Profile, under Account.
         </Text>
 
         <Text className="mb-2 mt-7 text-[17px] font-semibold">When you connect a model</Text>
@@ -31,7 +36,7 @@ export default function DataPrivacyScreen() {
 
         <Text className="mb-2 mt-7 text-[17px] font-semibold">Your provider key</Text>
         <Text className="text-[16px] leading-6 text-foreground">
-          On a phone, the key is stored in encrypted device storage. In the browser preview, it is held in memory only and cleared when the page closes. Disconnecting removes the saved key but keeps conversation history.
+          On a phone, the key is stored in encrypted device storage. In the browser preview, it is held in memory only and cleared when the page closes. Your key is never synced to your account. Disconnecting removes the saved key but keeps conversation history.
         </Text>
       </ScrollView>
     </View>

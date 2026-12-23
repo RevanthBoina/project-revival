@@ -2,7 +2,11 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { colorScheme } from "nativewind";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { fetchAccountConversations, uploadConversation } from "./cloud-sync";
 import { makeLocalId, titleForPrompt, type ChatMessage, type Conversation, type MessageStatus } from "./conversation";
+import { isBackendAvailable } from "./lovable-api";
+import { useSession } from "./supabase-auth";
+import { isSyncable, mergeConversations } from "./sync-merge";
 
 export type AppearanceMode = "system" | "light" | "dark";
 
@@ -18,11 +22,20 @@ export interface AppState {
   provider: ProviderSettings | null;
   activeConversationId: string | null;
   conversations: Conversation[];
+  /** The account whose chats this device holds; null while chats belong to no account. */
+  syncedUserId: string | null;
 }
+
+export type SyncStatus = "off" | "unavailable" | "syncing" | "synced" | "failed";
 
 interface AppStateContextValue {
   ready: boolean;
   storageIssue: boolean;
+  /** Email of the signed-in account, or null when signed out. */
+  accountEmail: string | null;
+  signedIn: boolean;
+  syncStatus: SyncStatus;
+  syncNow(): void;
   state: AppState;
   completeIntroduction(): void;
   setAppearanceMode(mode: AppearanceMode): void;
@@ -41,6 +54,7 @@ const initialState: AppState = {
   provider: null,
   activeConversationId: null,
   conversations: [],
+  syncedUserId: null,
 };
 
 const AppStateContext = createContext<AppStateContextValue | null>(null);
@@ -69,6 +83,7 @@ function parseSavedState(raw: string): AppState {
         ? value.activeConversationId
         : null,
     conversations,
+    syncedUserId: typeof value.syncedUserId === "string" ? value.syncedUserId : null,
   };
 }
 
@@ -99,6 +114,12 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
   const [storageIssue, setStorageIssue] = useState(false);
   const stateRef = useRef(state);
   const writes = useRef(Promise.resolve());
+  const { session, loading: sessionLoading } = useSession();
+  const userId = session?.user.id ?? null;
+  const accountEmail = session?.user.email ?? null;
+  const userIdRef = useRef<string | null>(null);
+  const syncRun = useRef(0);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("off");
 
   useEffect(() => {
     let active = true;
@@ -130,6 +151,62 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
       .then(() => setStorageIssue(false))
       .catch(() => setStorageIssue(true));
   }, []);
+
+  const pushConversation = useCallback((conversation: Conversation) => {
+    if (!userIdRef.current || !isBackendAvailable() || !isSyncable(conversation)) return;
+    setSyncStatus("syncing");
+    uploadConversation(conversation)
+      .then(() => setSyncStatus("synced"))
+      .catch(() => setSyncStatus("failed"));
+  }, []);
+
+  const syncAll = useCallback(async (account: string) => {
+    if (!isBackendAvailable()) {
+      setSyncStatus("unavailable");
+      return;
+    }
+    const run = ++syncRun.current;
+    setSyncStatus("syncing");
+    try {
+      const remote = await fetchAccountConversations();
+      if (run !== syncRun.current || userIdRef.current !== account) return;
+      const current = stateRef.current;
+      const { merged, toPush } = mergeConversations(current.conversations, remote);
+      persist({
+        ...current,
+        conversations: merged,
+        activeConversationId: merged.some((item) => item.id === current.activeConversationId)
+          ? current.activeConversationId
+          : null,
+      });
+      for (const conversation of toPush) await uploadConversation(conversation);
+      if (run === syncRun.current) setSyncStatus("synced");
+    } catch {
+      if (run === syncRun.current) setSyncStatus("failed");
+    }
+  }, [persist]);
+
+  // Chats follow the account: they load on sign-in and leave the device on sign-out or an account switch.
+  useEffect(() => {
+    if (!ready || sessionLoading) return;
+    userIdRef.current = userId;
+    const current = stateRef.current;
+    if (current.syncedUserId && current.syncedUserId !== userId) {
+      persist({ ...current, conversations: [], activeConversationId: null, syncedUserId: userId });
+    } else if (userId && current.syncedUserId !== userId) {
+      persist({ ...current, syncedUserId: userId });
+    }
+    if (!userId) {
+      syncRun.current++;
+      setSyncStatus("off");
+      return;
+    }
+    void syncAll(userId);
+  }, [ready, sessionLoading, userId, persist, syncAll]);
+
+  const syncNow = useCallback(() => {
+    if (userIdRef.current) void syncAll(userIdRef.current);
+  }, [syncAll]);
 
   const completeIntroduction = useCallback(() => {
     persist({ ...stateRef.current, introductionComplete: true });
@@ -211,7 +288,11 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
       };
     });
     persist({ ...current, conversations });
-  }, [persist]);
+    if (status !== "streaming") {
+      const finished = conversations.find((conversation) => conversation.id === conversationId);
+      if (finished) pushConversation(finished);
+    }
+  }, [persist, pushConversation]);
 
   const setProvider = useCallback((provider: ProviderSettings | null) => {
     persist({ ...stateRef.current, provider });
@@ -220,6 +301,10 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AppStateContextValue>(() => ({
     ready,
     storageIssue,
+    accountEmail,
+    signedIn: userId !== null,
+    syncStatus,
+    syncNow,
     state,
     completeIntroduction,
     setAppearanceMode,
@@ -228,7 +313,7 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
     startTurn,
     updateAssistant,
     setProvider,
-  }), [ready, storageIssue, state, completeIntroduction, setAppearanceMode, createConversation, selectConversation, startTurn, updateAssistant, setProvider]);
+  }), [ready, storageIssue, accountEmail, userId, syncStatus, syncNow, state, completeIntroduction, setAppearanceMode, createConversation, selectConversation, startTurn, updateAssistant, setProvider]);
 
   return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
 }
