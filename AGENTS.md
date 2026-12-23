@@ -28,3 +28,5 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+- The phone app's backend is the TanStack Start web app at the project root with Lovable Cloud; phone data goes only through zod-declared operations under `src/routes/api/public/` and the generated `expo/lib/api.gen.ts`, so installed builds keep a stable contract.
+- Conversations stay local-first in `expo/lib/app-state.tsx` and are merged with the account by `expo/lib/sync-merge.ts` (newest copy wins); sign-in is optional so the app works without an account.
