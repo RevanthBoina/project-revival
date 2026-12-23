@@ -19,6 +19,7 @@ import { ExpandHost } from "../components/ui/ExpandCard";
 import { ReduceMotionSync, useEntranceReady } from "../lib/motion";
 import { navigationThemes, useAppColorScheme } from "../lib/theme";
 import { ToastHost } from "../components/ui/Toast";
+import { EmptyFaceStateProvider } from "../lib/app-state";
 
 // Only Quick view has a document; the phone's type check has no DOM types.
 declare const document: {
@@ -74,8 +75,8 @@ export default function RootLayout() {
   if (!entranceReady) return null;
 
   return (
-    // Native gesture components need this root, and Expo Router does not provide it.
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <EmptyFaceStateProvider>
+      <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <LovablePreviewErrorReporter>
           <LovablePreviewSafeArea>
@@ -99,6 +100,7 @@ export default function RootLayout() {
           </LovablePreviewSafeArea>
         </LovablePreviewErrorReporter>
       </SafeAreaProvider>
-    </GestureHandlerRootView>
+      </GestureHandlerRootView>
+    </EmptyFaceStateProvider>
   );
 }

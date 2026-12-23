@@ -1,0 +1,108 @@
+import { router } from "expo-router";
+import { Platform, Pressable, ScrollView, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { SymbolView } from "expo-symbols";
+import { symbolProps } from "@/lib/symbols";
+import { Text } from "@/components/ui/Text";
+import { useEmptyFaceState, type AppearanceMode } from "@/lib/app-state";
+import { useThemeColors } from "@/lib/theme";
+import { useTabBarClearance } from "@/components/floating-tab-bar";
+
+const appearances: { label: string; value: AppearanceMode }[] = [
+  { label: "Light", value: "light" },
+  { label: "Dark", value: "dark" },
+  { label: "System", value: "system" },
+];
+
+export default function ProfileScreen() {
+  const insets = useSafeAreaInsets();
+  const colors = useThemeColors();
+  const barClearance = useTabBarClearance();
+  const { state, setAppearanceMode, storageIssue } = useEmptyFaceState();
+
+  return (
+    <View className="flex-1 bg-background">
+      <ScrollView contentContainerStyle={{ paddingTop: insets.top, paddingBottom: Platform.OS === "web" ? barClearance : 32 }}>
+        <View className="px-5 pb-5 pt-1">
+          <Text accessibilityRole="header" className="text-[28px] font-semibold tracking-tight">Profile</Text>
+        </View>
+
+        <View className="mb-8">
+          <Text className="px-5 pb-2 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Chat provider</Text>
+          <Pressable
+            accessibilityRole="button"
+            className="min-h-[64px] flex-row items-center gap-3 px-5 active:bg-secondary"
+            onPress={() => router.push("/provider")}
+          >
+            <SymbolView {...symbolProps(state.provider ? "checkmark.circle.fill" : "cloud")} size={24} tintColor={colors.primary} />
+            <View className="flex-1">
+              <Text className="font-medium">{state.provider ? "OpenAI-compatible API" : "Connect a chat provider"}</Text>
+              <Text className="mt-1 text-sm text-muted-foreground">
+                {state.provider ? `${state.provider.modelId} · verified for text chat` : "Use a compatible endpoint and model ID"}
+              </Text>
+            </View>
+            <SymbolView {...symbolProps("chevron.right")} size={18} tintColor={colors.mutedForeground} />
+          </Pressable>
+          <View className="mx-5 h-hairline bg-border" />
+          <View className="min-h-[64px] flex-row items-center gap-3 px-5">
+            <SymbolView {...symbolProps("cpu", { android: "memory" })} size={24} tintColor={colors.mutedForeground} />
+            <View className="flex-1">
+              <Text className="font-medium">Kaggle compute</Text>
+              <Text className="mt-1 text-sm text-muted-foreground">Notebook compute isn’t connected in this version.</Text>
+            </View>
+          </View>
+        </View>
+
+        <View className="mb-8">
+          <Text className="px-5 pb-2 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Appearance</Text>
+          <View className="flex-row gap-2 px-5">
+            {appearances.map((appearance) => {
+              const selected = state.appearanceMode === appearance.value;
+              return (
+                <Pressable
+                  key={appearance.value}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  className={`min-h-[44px] flex-1 items-center justify-center rounded-control px-2 ${selected ? "bg-primary" : "bg-secondary active:opacity-70"}`}
+                  onPress={() => setAppearanceMode(appearance.value)}
+                >
+                  <Text className={`text-sm font-medium ${selected ? "text-primary-foreground" : "text-foreground"}`}>
+                    {appearance.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View className="mb-8">
+          <Text className="px-5 pb-2 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">On this device</Text>
+          <View className="min-h-[64px] flex-row items-center gap-3 px-5">
+            <SymbolView {...symbolProps("lock.fill")} size={24} tintColor={colors.mutedForeground} />
+            <View className="flex-1">
+              <Text className="font-medium">Conversation history</Text>
+              <Text className="mt-1 text-sm text-muted-foreground">Stays on this device; no account is required.</Text>
+            </View>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            className="min-h-[56px] flex-row items-center gap-3 px-5 active:bg-secondary"
+            onPress={() => router.push("/privacy")}
+          >
+            <SymbolView {...symbolProps("hand.raised", { android: "privacy_tip" })} size={24} tintColor={colors.mutedForeground} />
+            <Text className="flex-1 font-medium">Data & privacy</Text>
+            <SymbolView {...symbolProps("chevron.right")} size={18} tintColor={colors.mutedForeground} />
+          </Pressable>
+        </View>
+
+        {storageIssue ? (
+          <Text accessibilityRole="alert" className="px-5 text-sm text-destructive">
+            Some changes could not be saved on this device. Check available storage and try again.
+          </Text>
+        ) : null}
+        <Text className="px-5 text-sm text-muted-foreground">EmptyFace</Text>
+      </ScrollView>
+    </View>
+  );
+}

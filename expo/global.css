@@ -6,37 +6,37 @@
    accents from Apple's increased-contrast set and a darker light muted text so every pairing clears 4.5:1. */
 @layer base {
   :root {
-    --background: 242 242 247;
-    --foreground: 0 0 0;
-    --card: 255 255 255;
-    --card-foreground: 0 0 0;
-    --primary: 0 64 221;
+    --background: 255 255 255;
+    --foreground: 19 23 30;
+    --card: 246 247 249;
+    --card-foreground: 19 23 30;
+    --primary: 37 99 235;
     --primary-foreground: 255 255 255;
-    --secondary: 229 229 234;
-    --secondary-foreground: 0 0 0;
-    --muted: 229 229 234;
-    --muted-foreground: 92 92 97;
+    --secondary: 235 239 245;
+    --secondary-foreground: 19 23 30;
+    --muted: 246 247 249;
+    --muted-foreground: 83 92 106;
     --destructive: 215 0 21;
     --destructive-foreground: 255 255 255;
-    --border: 231 231 232;
-    --input: 229 229 234;
+    --border: 229 233 239;
+    --input: 243 245 248;
   }
 
   .dark:root {
-    --background: 0 0 0;
-    --foreground: 255 255 255;
-    --card: 28 28 30;
-    --card-foreground: 255 255 255;
-    --primary: 64 156 255;
-    --primary-foreground: 0 0 0;
-    --secondary: 44 44 46;
-    --secondary-foreground: 255 255 255;
-    --muted: 44 44 46;
-    --muted-foreground: 152 152 157;
+    --background: 18 19 22;
+    --foreground: 245 247 250;
+    --card: 28 30 34;
+    --card-foreground: 245 247 250;
+    --primary: 59 130 246;
+    --primary-foreground: 5 17 38;
+    --secondary: 40 43 49;
+    --secondary-foreground: 245 247 250;
+    --muted: 28 30 34;
+    --muted-foreground: 174 181 191;
     --destructive: 255 69 58;
     --destructive-foreground: 0 0 0;
-    --border: 56 56 58;
-    --input: 44 44 46;
+    --border: 53 57 64;
+    --input: 40 43 49;
   }
 }
 

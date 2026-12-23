@@ -1,17 +1,21 @@
 {
   "expo": {
-    "name": "Untitled",
-    "slug": "pc93457a392224c8da79eedb1df5e1906",
+    "name": "EmptyFace",
+    "slug": "empty-face",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "scheme": "pc93457a392224c8da79eedb1df5e1906",
-    "platforms": ["ios", "android", "web"],
+    "scheme": "emptyface",
+    "platforms": [
+      "ios",
+      "android",
+      "web"
+    ],
     "ios": {
       "supportsTablet": false,
       "requireFullScreen": true,
-      "bundleIdentifier": "app.pc93457a392224c8da79eedb1df5e1906"
+      "bundleIdentifier": "com.emptyface.app"
     },
     "web": {
       "bundler": "metro",
@@ -24,10 +28,11 @@
       "expo-status-bar",
       "expo-web-browser",
       "expo-image",
-      "expo-font"
+      "expo-font",
+      "expo-secure-store"
     ],
     "android": {
-      "package": "app.pc93457a392224c8da79eedb1df5e1906"
+      "package": "com.emptyface.app"
     }
   }
 }
