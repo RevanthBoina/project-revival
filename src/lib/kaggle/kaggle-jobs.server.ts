@@ -1,0 +1,313 @@
+// Turns the Kaggle adapter into the operations the phone calls: ownership checks, one persistent job shape,
+// and idempotent submission. No credential is stored here; every call carries the caller's own Kaggle key,
+// which the adapter uses for that one request and drops.
+import { apiError } from "@/lib/api-route";
+
+import {
+  cancelKernelSession,
+  fetchKernelLog,
+  getCurrentVersionNumber,
+  getKernelSessionStatus,
+  KaggleFailure,
+  listKernelSessionOutput,
+  submitKernelVersion,
+  type KaggleCredentials,
+  type KaggleSubmitResult,
+  type KaggleSubmitSpec,
+} from "./kaggle-client.server";
+import {
+  isActiveStatus,
+  isOwnedBy,
+  jobIdFor,
+  notebookUrlFor,
+  parseNotebookRef,
+  tailOf,
+  versionLabelOf,
+  type KaggleStatus,
+} from "./kaggle-contract";
+
+export interface KaggleJobRecord {
+  jobId: string;
+  username: string;
+  notebookRef: string;
+  notebookUrl: string;
+  title: string;
+  versionLabel: string;
+  versionNumber: number;
+  status: KaggleStatus;
+  failureMessage: string | null;
+  submittedAt: number;
+  completedAt: number | null;
+  sessionId: number | null;
+}
+
+const MAX_LOG_CHARACTERS = 200_000;
+const OUTPUT_LOG_CHARACTERS = 20_000;
+
+function logTail(log: string): { log: string; truncated: boolean } {
+  const tail = tailOf(log, MAX_LOG_CHARACTERS);
+  return { log: tail.text, truncated: tail.truncated };
+}
+
+/**
+ * Kaggle's own message already says what to do; a failure it never explained keeps its own error so the route
+ * answers 500 and the server log holds the cause. Routes throw whatever this returns.
+ */
+export function kaggleApiError(error: unknown): Error {
+  if (!(error instanceof KaggleFailure))
+    return error instanceof Error ? error : new Error("Kaggle request failed.");
+  switch (error.kind) {
+    case "credentials":
+      return apiError(422, error.message);
+    case "forbidden":
+      return apiError(403, error.message);
+    case "notFound":
+      return apiError(404, error.message);
+    case "rateLimited":
+      return apiError(429, error.message);
+    case "rejected":
+      return apiError(422, error.message);
+    case "network":
+      return apiError(503, error.message);
+    case "unavailable":
+    case "missingEndpoint":
+      return apiError(502, error.message);
+  }
+}
+
+/** The notebook must be one this Kaggle account owns; Kaggle would refuse anything else anyway. */
+function ownedNotebook(notebookRef: string, credential: KaggleCredentials) {
+  const notebook = parseNotebookRef(notebookRef);
+  if (!notebook) throw apiError(400, "Use a notebook reference in the form owner/notebook-slug.");
+  if (!isOwnedBy(notebook.owner, credential.username)) {
+    throw apiError(
+      403,
+      "That notebook belongs to another Kaggle account. Use a notebook your connected account owns.",
+    );
+  }
+  return notebook;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Idempotent submission
+//
+// `push` creates a new version every time it is called, so a retried request must not reach Kaggle twice. Two
+// guards, both keyed to the authenticated app user: this short-lived memo answers an exact retry with the job it
+// already created, and the status check below refuses to queue a second run on a notebook that already has one
+// queued or running. The memo survives only as long as the process; the status check holds across restarts.
+// ---------------------------------------------------------------------------------------------------------------
+
+interface MemoEntry {
+  jobId: string;
+  job: KaggleJobRecord;
+  at: number;
+}
+
+const MEMO_TTL_MS = 30 * 60 * 1000;
+const MEMO_LIMIT = 400;
+const submissions = new Map<string, MemoEntry>();
+
+function memoKey(userId: string, idempotencyKey: string): string {
+  return `${userId}:${idempotencyKey}`;
+}
+
+function pruneSubmissions(now: number): void {
+  for (const [key, entry] of submissions) {
+    if (now - entry.at > MEMO_TTL_MS) submissions.delete(key);
+  }
+  while (submissions.size > MEMO_LIMIT) {
+    const oldest = submissions.keys().next().value;
+    if (oldest === undefined) break;
+    submissions.delete(oldest);
+  }
+}
+
+export function recallSubmission(userId: string, idempotencyKey: string): KaggleJobRecord | null {
+  const entry = submissions.get(memoKey(userId, idempotencyKey));
+  if (!entry) return null;
+  if (Date.now() - entry.at > MEMO_TTL_MS) {
+    submissions.delete(memoKey(userId, idempotencyKey));
+    return null;
+  }
+  return entry.job;
+}
+
+export function forgetSubmissions(userId: string): void {
+  for (const key of [...submissions.keys()]) {
+    if (key.startsWith(`${userId}:`)) submissions.delete(key);
+  }
+}
+
+export interface SubmitRunRequest {
+  userId: string;
+  credential: KaggleCredentials;
+  idempotencyKey: string;
+  spec: KaggleSubmitSpec;
+}
+
+/** Queues one notebook run and returns the job that tracks it. */
+export async function submitRun(
+  request: SubmitRunRequest,
+): Promise<{ job: KaggleJobRecord; duplicate: boolean }> {
+  const existing = recallSubmission(request.userId, request.idempotencyKey);
+  if (existing) return { job: existing, duplicate: true };
+
+  const notebook = ownedNotebook(
+    `${request.spec.notebook.owner}/${request.spec.notebook.slug}`,
+    request.credential,
+  );
+
+  // A retry whose answer was lost would otherwise queue a second version behind the first.
+  try {
+    const latest = await getKernelSessionStatus(request.credential, notebook);
+    if (isActiveStatus(latest.status)) {
+      throw apiError(
+        409,
+        `This notebook already has a ${latest.status === "queued" ? "queued" : "running"} run. Wait for it to finish, then submit again.`,
+      );
+    }
+  } catch (error) {
+    if (error instanceof KaggleFailure && error.kind === "notFound") {
+      // No run and no notebook yet: the push below creates both.
+    } else {
+      throw kaggleApiError(error);
+    }
+  }
+
+  let pushed: KaggleSubmitResult;
+  try {
+    pushed = await submitKernelVersion(request.credential, request.spec);
+  } catch (error) {
+    throw kaggleApiError(error);
+  }
+
+  let versionNumber = pushed.versionNumber;
+  if (versionNumber <= 0) {
+    try {
+      versionNumber = (await getCurrentVersionNumber(request.credential, notebook)) ?? 0;
+    } catch {
+      versionNumber = 0;
+    }
+  }
+
+  // Kaggle numbers versions from 1; an answer without one is tracked as v1 rather than losing the run.
+  const versionLabel = versionLabelOf(versionNumber > 0 ? versionNumber : 1);
+  const now = Date.now();
+  const job: KaggleJobRecord = {
+    jobId: jobIdFor(notebook.ref, versionLabel),
+    username: request.credential.username,
+    notebookRef: notebook.ref,
+    notebookUrl: pushed.url || notebookUrlFor(notebook.ref),
+    title: request.spec.title,
+    versionLabel,
+    versionNumber: versionNumber > 0 ? versionNumber : 1,
+    status: "queued",
+    failureMessage: null,
+    submittedAt: now,
+    completedAt: null,
+    sessionId: null,
+  };
+  submissions.set(memoKey(request.userId, request.idempotencyKey), {
+    jobId: job.jobId,
+    job,
+    at: now,
+  });
+  pruneSubmissions(now);
+  return { job, duplicate: false };
+}
+
+export async function readRunStatus(
+  credential: KaggleCredentials,
+  notebookRef: string,
+  versionLabel: string,
+): Promise<{
+  status: KaggleStatus;
+  failureMessage: string | null;
+  sessionId: number | null;
+  checkedAt: number;
+}> {
+  const notebook = ownedNotebook(notebookRef, credential);
+  try {
+    const snapshot = await getKernelSessionStatus(credential, notebook, versionLabel);
+    return { ...snapshot, checkedAt: Date.now() };
+  } catch (error) {
+    throw kaggleApiError(error);
+  }
+}
+
+/**
+ * Live log first: the stream endpoint follows a session while it runs and replays the stored log after it ends.
+ * If that is unavailable, the output listing carries the same log, so one of the two answers.
+ */
+export async function readRunLogs(
+  credential: KaggleCredentials,
+  notebookRef: string,
+  versionLabel: string,
+): Promise<{ log: string; truncated: boolean; fetchedAt: number }> {
+  const notebook = ownedNotebook(notebookRef, credential);
+  let error: unknown = null;
+  try {
+    const live = await fetchKernelLog(credential, notebook, versionLabel);
+    if (live.trim()) return { ...logTail(live), fetchedAt: Date.now() };
+  } catch (issue) {
+    error = issue;
+  }
+  try {
+    const listing = await listKernelSessionOutput(credential, notebook, versionLabel);
+    if (listing.log) return { ...logTail(listing.log), fetchedAt: Date.now() };
+    return { log: "", truncated: false, fetchedAt: Date.now() };
+  } catch (issue) {
+    throw kaggleApiError(error ?? issue);
+  }
+}
+
+export async function readRunOutputs(
+  credential: KaggleCredentials,
+  notebookRef: string,
+  versionLabel: string,
+): Promise<{ files: Array<{ name: string; url: string }>; log: string | null; fetchedAt: number }> {
+  const notebook = ownedNotebook(notebookRef, credential);
+  try {
+    const listing = await listKernelSessionOutput(credential, notebook, versionLabel);
+    const files = listing.files
+      .filter((file) => file.name && file.url)
+      .slice(0, 200)
+      .map((file) => ({ name: file.name.slice(0, 300), url: file.url.slice(0, 4000) }));
+    const log = listing.log ? tailOf(listing.log, OUTPUT_LOG_CHARACTERS).text : null;
+    return { files, log, fetchedAt: Date.now() };
+  } catch (error) {
+    throw kaggleApiError(error);
+  }
+}
+
+/**
+ * Kaggle stops a session by its numeric session id, which its kernel responses only sometimes expose. Without
+ * one the app is told that plainly instead of pretending a deletion or a new version stopped the run.
+ */
+export async function requestRunCancel(
+  credential: KaggleCredentials,
+  notebookRef: string,
+  versionLabel: string,
+  sessionId: number | null,
+): Promise<{ cancelled: boolean; status: KaggleStatus; message: string }> {
+  const notebook = ownedNotebook(notebookRef, credential);
+  if (!sessionId) {
+    throw apiError(
+      409,
+      "Kaggle's API does not expose a stop operation for this run. Save a new version or stop it from the notebook page on kaggle.com.",
+    );
+  }
+  let answer: { cancelled: boolean; message: string };
+  try {
+    answer = await cancelKernelSession(credential, sessionId);
+  } catch (error) {
+    throw kaggleApiError(error);
+  }
+  let status: KaggleStatus = "cancelRequested";
+  try {
+    status = (await getKernelSessionStatus(credential, notebook, versionLabel)).status;
+  } catch {
+    // The stop request itself is what counts; a status read afterwards is best effort.
+  }
+  return { cancelled: answer.cancelled, status, message: answer.message };
+}

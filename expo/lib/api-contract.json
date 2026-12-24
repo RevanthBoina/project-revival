@@ -3,6 +3,162 @@
   "unknownEnumValue": "__unknown__",
   "operations": [
     {
+      "name": "cancelKaggleJob",
+      "method": "POST",
+      "path": "/api/public/kaggle/jobs/cancel",
+      "file": "src/routes/api/public/kaggle.jobs.cancel.ts",
+      "summary": "Asks Kaggle to stop a running session when its session id is known; reports when Kaggle cannot.",
+      "public": false,
+      "input": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "credential": {
+            "type": "object",
+            "properties": {
+              "username": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+              },
+              "key": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "username",
+              "key"
+            ]
+          },
+          "notebookRef": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 120,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,59}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,59}$"
+          },
+          "versionLabel": {
+            "type": "string",
+            "pattern": "^v[1-9][0-9]{0,6}$"
+          },
+          "sessionId": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2000000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "credential",
+          "notebookRef",
+          "versionLabel",
+          "sessionId"
+        ]
+      },
+      "output": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "cancelled": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "complete",
+              "error",
+              "cancelRequested",
+              "cancelAcknowledged",
+              "newScript",
+              "unknown"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 600
+          }
+        },
+        "required": [
+          "cancelled",
+          "status",
+          "message"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "connectKaggleAccount",
+      "method": "POST",
+      "path": "/api/public/kaggle",
+      "file": "src/routes/api/public/kaggle.ts",
+      "summary": "Checks a pasted Kaggle API key with a real Kaggle request and reports the account it belongs to.",
+      "public": false,
+      "input": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "credential": {
+            "type": "object",
+            "properties": {
+              "username": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+              },
+              "key": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "username",
+              "key"
+            ]
+          }
+        },
+        "required": [
+          "credential"
+        ]
+      },
+      "output": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "hasNotebooks": {
+            "type": "boolean"
+          },
+          "checkedAt": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "username",
+          "hasNotebooks",
+          "checkedAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "deleteAccount",
       "method": "DELETE",
       "path": "/api/public/account",
@@ -20,6 +176,338 @@
         },
         "required": [
           "deleted"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "disconnectKaggleAccount",
+      "method": "DELETE",
+      "path": "/api/public/kaggle",
+      "file": "src/routes/api/public/kaggle.ts",
+      "summary": "Drops the server's short-lived copies of this user's submissions; the phone deletes the key itself.",
+      "public": false,
+      "input": null,
+      "output": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "disconnected": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "disconnected"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "getKaggleJobLogs",
+      "method": "POST",
+      "path": "/api/public/kaggle/jobs/logs",
+      "file": "src/routes/api/public/kaggle.jobs.logs.ts",
+      "summary": "Execution log of one run of the caller's own notebook, live while it runs and after it ends.",
+      "public": false,
+      "input": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "credential": {
+            "type": "object",
+            "properties": {
+              "username": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+              },
+              "key": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "username",
+              "key"
+            ]
+          },
+          "notebookRef": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 120,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,59}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,59}$"
+          },
+          "versionLabel": {
+            "type": "string",
+            "pattern": "^v[1-9][0-9]{0,6}$"
+          }
+        },
+        "required": [
+          "credential",
+          "notebookRef",
+          "versionLabel"
+        ]
+      },
+      "output": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          },
+          "versionLabel": {
+            "type": "string",
+            "pattern": "^v[1-9][0-9]{0,6}$"
+          },
+          "log": {
+            "type": "string",
+            "maxLength": 200000
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "fetchedAt": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "jobId",
+          "versionLabel",
+          "log",
+          "truncated",
+          "fetchedAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "getKaggleJobOutputs",
+      "method": "POST",
+      "path": "/api/public/kaggle/jobs/outputs",
+      "file": "src/routes/api/public/kaggle.jobs.outputs.ts",
+      "summary": "Files one run produced, with Kaggle's short-lived download links, plus its persisted log.",
+      "public": false,
+      "input": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "credential": {
+            "type": "object",
+            "properties": {
+              "username": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+              },
+              "key": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "username",
+              "key"
+            ]
+          },
+          "notebookRef": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 120,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,59}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,59}$"
+          },
+          "versionLabel": {
+            "type": "string",
+            "pattern": "^v[1-9][0-9]{0,6}$"
+          }
+        },
+        "required": [
+          "credential",
+          "notebookRef",
+          "versionLabel"
+        ]
+      },
+      "output": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          },
+          "versionLabel": {
+            "type": "string",
+            "pattern": "^v[1-9][0-9]{0,6}$"
+          },
+          "files": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000
+                }
+              },
+              "required": [
+                "name",
+                "url"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "log": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fetchedAt": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "jobId",
+          "versionLabel",
+          "files",
+          "log",
+          "fetchedAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "getKaggleJobStatus",
+      "method": "POST",
+      "path": "/api/public/kaggle/jobs/status",
+      "file": "src/routes/api/public/kaggle.jobs.status.ts",
+      "summary": "Current Kaggle status of one run of the caller's own notebook, pinned to its version.",
+      "public": false,
+      "input": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "credential": {
+            "type": "object",
+            "properties": {
+              "username": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+              },
+              "key": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "username",
+              "key"
+            ]
+          },
+          "notebookRef": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 120,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,59}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,59}$"
+          },
+          "versionLabel": {
+            "type": "string",
+            "pattern": "^v[1-9][0-9]{0,6}$"
+          }
+        },
+        "required": [
+          "credential",
+          "notebookRef",
+          "versionLabel"
+        ]
+      },
+      "output": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          },
+          "versionLabel": {
+            "type": "string",
+            "pattern": "^v[1-9][0-9]{0,6}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "complete",
+              "error",
+              "cancelRequested",
+              "cancelAcknowledged",
+              "newScript",
+              "unknown"
+            ]
+          },
+          "failureMessage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessionId": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checkedAt": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "jobId",
+          "versionLabel",
+          "status",
+          "failureMessage",
+          "sessionId",
+          "checkedAt"
         ],
         "additionalProperties": false
       }
@@ -248,6 +736,242 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "submitKaggleJob",
+      "method": "POST",
+      "path": "/api/public/kaggle/jobs",
+      "file": "src/routes/api/public/kaggle.jobs.ts",
+      "summary": "Pushes one notebook version to the caller's own Kaggle account and returns the run to track.",
+      "public": false,
+      "input": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "credential": {
+            "type": "object",
+            "properties": {
+              "username": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+              },
+              "key": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "username",
+              "key"
+            ]
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 64
+          },
+          "run": {
+            "type": "object",
+            "properties": {
+              "notebookRef": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 120,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,59}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,59}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 5,
+                "maxLength": 120
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200000
+              },
+              "language": {
+                "type": "string",
+                "enum": [
+                  "python",
+                  "r"
+                ]
+              },
+              "kernelType": {
+                "type": "string",
+                "enum": [
+                  "script",
+                  "notebook"
+                ]
+              },
+              "accelerator": {
+                "type": "string",
+                "enum": [
+                  "cpu",
+                  "gpu",
+                  "tpu"
+                ]
+              },
+              "internet": {
+                "type": "boolean"
+              },
+              "sessionTimeoutSeconds": {
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 32400
+              },
+              "datasetSources": {
+                "maxItems": 10,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 120,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,59}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,59}$"
+                }
+              }
+            },
+            "required": [
+              "notebookRef",
+              "title",
+              "code",
+              "language",
+              "kernelType",
+              "accelerator",
+              "internet",
+              "sessionTimeoutSeconds",
+              "datasetSources"
+            ]
+          }
+        },
+        "required": [
+          "credential",
+          "idempotencyKey",
+          "run"
+        ]
+      },
+      "output": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "object",
+            "properties": {
+              "jobId": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 200
+              },
+              "username": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "notebookRef": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 120,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,59}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,59}$"
+              },
+              "notebookUrl": {
+                "type": "string",
+                "maxLength": 400
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "versionLabel": {
+                "type": "string",
+                "pattern": "^v[1-9][0-9]{0,6}$"
+              },
+              "versionNumber": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "queued",
+                  "running",
+                  "complete",
+                  "error",
+                  "cancelRequested",
+                  "cancelAcknowledged",
+                  "newScript",
+                  "unknown"
+                ]
+              },
+              "failureMessage": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "submittedAt": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "completedAt": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sessionId": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "jobId",
+              "username",
+              "notebookRef",
+              "notebookUrl",
+              "title",
+              "versionLabel",
+              "versionNumber",
+              "status",
+              "failureMessage",
+              "submittedAt",
+              "completedAt",
+              "sessionId"
+            ],
+            "additionalProperties": false
+          },
+          "duplicate": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "job",
+          "duplicate"
+        ],
+        "additionalProperties": false
+      }
     }
   ],
   "sources": {
@@ -256,10 +980,20 @@
     "src/lib/api-auth.server.ts": "sha256:d021271dc0a50f3a082f494753c2dd8256bb6a0cfd2b501dc6c5830a55d4ea14",
     "src/lib/api-route.ts": "sha256:329612f84a59df70d8ffd91640bb35d99fb8adaab52d1a785ce5b2f804d4ad9c",
     "src/lib/api-schemas/conversation.ts": "sha256:07bce4f5455307c86bd179672fb9a67d138935264c274010a74ea550e9255c82",
+    "src/lib/api-schemas/kaggle.ts": "sha256:3b9026542f05314b54447b43b21168de3ab97659ce50e2d82f770acb42b61e73",
+    "src/lib/kaggle/kaggle-client.server.ts": "sha256:d94600fb0a3260c9f1b42cc4454af44e42d616cacd221b0effa278eb06d4ca45",
+    "src/lib/kaggle/kaggle-contract.ts": "sha256:c3403a699787180074e842c1949a7eef23aa93858c860574b4b87091974255f8",
+    "src/lib/kaggle/kaggle-jobs.server.ts": "sha256:5681fded1b9878adfa5f8621cb9632783054c9c4d8bc6aff70e23e128e5b039f",
     "src/lib/supabase-auth-api.server.ts": "sha256:c86f204e028cd834405e3e73045f139f12f423650c89774eb2a4857ccac9904e",
     "src/routes/api/public/account.ts": "sha256:5a68d3575487b118a392d227c2b925a6c5505aea13db5328965faf5168f0fb0c",
     "src/routes/api/public/conversations.$id.ts": "sha256:3aa8c0d6ca7155c0bb409a5a22ab2498d32bb040c92cc10d5bfc1f190bbb99d4",
     "src/routes/api/public/conversations.ts": "sha256:d4e862bcf61b28f0408f1b8fce85fa4d83b102a5bb1a7b5a55aa333701aaf080",
+    "src/routes/api/public/kaggle.jobs.cancel.ts": "sha256:db04c5a8109d950e22f392bc75ea15745c759c13b19cf5cbe632065f9383ae00",
+    "src/routes/api/public/kaggle.jobs.logs.ts": "sha256:f8c82869bbbd826decc3a05666bf156a8182c106a13f5add6bb48fa6f67c011b",
+    "src/routes/api/public/kaggle.jobs.outputs.ts": "sha256:b9176e9e5331dec2e121a2a5d93c8f31d1c1319c88ee13ffa5fe14b2e5d31c2c",
+    "src/routes/api/public/kaggle.jobs.status.ts": "sha256:508e5e1f7f0cdde5cfc27e4fb6c7f56f3697e77f85e8996f1beb0d231c474028",
+    "src/routes/api/public/kaggle.jobs.ts": "sha256:98545507a310d3aac514de6253ccfce5050cb6332e1803ec88ca0d45e02cf0f9",
+    "src/routes/api/public/kaggle.ts": "sha256:c92361baa5dfcf8d6bdeded230530087b283977f3cc369bc8c2d5ba00060300e",
     "src/routes/api/public/version.ts": "sha256:a0e9680baf0700f6716d068920d21c470034b70aa4461ab38f1d02f25bf5c49b"
   }
 }

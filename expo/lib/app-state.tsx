@@ -1,9 +1,36 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { colorScheme } from "nativewind";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { fetchAccountConversations, uploadConversation } from "./cloud-sync";
-import { makeLocalId, titleForPrompt, type ChatMessage, type Conversation, type MessageStatus } from "./conversation";
+import {
+  makeLocalId,
+  titleForPrompt,
+  type ChatMessage,
+  type Conversation,
+  type MessageStatus,
+} from "./conversation";
+import { fetchKaggleStatus } from "./kaggle-api";
+import { readKaggleCredential } from "./kaggle-credential";
+import {
+  isActiveStatus,
+  isKaggleJobStatus,
+  statusChanged,
+  withStatus,
+  type KaggleAccount,
+  type KaggleJob,
+  type SavedArtifact,
+  type StatusReport,
+} from "./kaggle";
 import { isBackendAvailable } from "./lovable-api";
 import { useSession } from "./supabase-auth";
 import { isSyncable, mergeConversations } from "./sync-merge";
@@ -15,6 +42,14 @@ export interface ProviderSettings {
   modelId: string;
 }
 
+/** Kaggle compute as this device sees it: the connected account name, its runs, and the files saved from them. */
+export interface KaggleState {
+  /** The Kaggle account whose key is in the device's secure store; null while disconnected. */
+  account: KaggleAccount | null;
+  jobs: KaggleJob[];
+  artifacts: SavedArtifact[];
+}
+
 export interface AppState {
   version: 1;
   introductionComplete: boolean;
@@ -24,6 +59,7 @@ export interface AppState {
   conversations: Conversation[];
   /** The account whose chats this device holds; null while chats belong to no account. */
   syncedUserId: string | null;
+  kaggle: KaggleState;
 }
 
 export type SyncStatus = "off" | "unavailable" | "syncing" | "synced" | "failed";
@@ -41,9 +77,25 @@ interface AppStateContextValue {
   setAppearanceMode(mode: AppearanceMode): void;
   createConversation(): Conversation;
   selectConversation(id: string): void;
-  startTurn(prompt: string): { conversationId: string; assistantId: string; messages: ChatMessage[] };
-  updateAssistant(conversationId: string, messageId: string, content: string, status: MessageStatus): void;
+  startTurn(prompt: string): {
+    conversationId: string;
+    assistantId: string;
+    messages: ChatMessage[];
+  };
+  updateAssistant(
+    conversationId: string,
+    messageId: string,
+    content: string,
+    status: MessageStatus,
+  ): void;
   setProvider(provider: ProviderSettings | null): void;
+  setKaggleAccount(account: KaggleAccount | null): void;
+  saveKaggleJob(job: KaggleJob): void;
+  /** Folds one status answer into the stored run, closing it when Kaggle has finished with it. */
+  applyKaggleStatus(jobId: string, report: StatusReport): void;
+  updateKaggleJob(jobId: string, patch: Partial<KaggleJob>): void;
+  addKaggleArtifacts(artifacts: SavedArtifact[]): void;
+  removeKaggleArtifact(id: string): void;
 }
 
 const STORAGE_KEY = "emptyface.local-state.v1";
@@ -55,6 +107,7 @@ const initialState: AppState = {
   activeConversationId: null,
   conversations: [],
   syncedUserId: null,
+  kaggle: { account: null, jobs: [], artifacts: [] },
 };
 
 const AppStateContext = createContext<AppStateContextValue | null>(null);
@@ -62,24 +115,32 @@ const AppStateContext = createContext<AppStateContextValue | null>(null);
 function parseSavedState(raw: string): AppState {
   const value = JSON.parse(raw) as Partial<AppState>;
   const appearanceMode: AppearanceMode =
-    value.appearanceMode === "dark" || value.appearanceMode === "system" ? value.appearanceMode : "light";
+    value.appearanceMode === "dark" || value.appearanceMode === "system"
+      ? value.appearanceMode
+      : "light";
   const conversations = Array.isArray(value.conversations)
     ? value.conversations.filter(isConversation).map((conversation) => ({
         ...conversation,
-        messages: conversation.messages.filter(isMessage).map((message) =>
-          message.status === "streaming" ? { ...message, status: "failed" as const } : message,
-        ),
+        messages: conversation.messages
+          .filter(isMessage)
+          .map((message) =>
+            message.status === "streaming" ? { ...message, status: "failed" as const } : message,
+          ),
       }))
     : [];
-  const provider = isProvider(value.provider) ? { baseUrl: value.provider.baseUrl, modelId: value.provider.modelId } : null;
+  const provider = isProvider(value.provider)
+    ? { baseUrl: value.provider.baseUrl, modelId: value.provider.modelId }
+    : null;
 
   return {
     version: 1,
     introductionComplete: value.introductionComplete === true,
     appearanceMode,
     provider,
+    kaggle: parseKaggleState((value as Partial<AppState>).kaggle),
     activeConversationId:
-      typeof value.activeConversationId === "string" && conversations.some((item) => item.id === value.activeConversationId)
+      typeof value.activeConversationId === "string" &&
+      conversations.some((item) => item.id === value.activeConversationId)
         ? value.activeConversationId
         : null,
     conversations,
@@ -90,22 +151,86 @@ function parseSavedState(raw: string): AppState {
 function isConversation(value: unknown): value is Conversation {
   if (!value || typeof value !== "object") return false;
   const item = value as Partial<Conversation>;
-  return typeof item.id === "string" && typeof item.title === "string" && typeof item.createdAt === "number" &&
-    typeof item.updatedAt === "number" && Array.isArray(item.messages);
+  return (
+    typeof item.id === "string" &&
+    typeof item.title === "string" &&
+    typeof item.createdAt === "number" &&
+    typeof item.updatedAt === "number" &&
+    Array.isArray(item.messages)
+  );
 }
 
 function isMessage(value: unknown): value is ChatMessage {
   if (!value || typeof value !== "object") return false;
   const item = value as Partial<ChatMessage>;
-  return typeof item.id === "string" && (item.role === "user" || item.role === "assistant") &&
-    typeof item.content === "string" && (item.status === "complete" || item.status === "streaming" || item.status === "failed") &&
-    typeof item.createdAt === "number";
+  return (
+    typeof item.id === "string" &&
+    (item.role === "user" || item.role === "assistant") &&
+    typeof item.content === "string" &&
+    (item.status === "complete" || item.status === "streaming" || item.status === "failed") &&
+    typeof item.createdAt === "number"
+  );
 }
 
 function isProvider(value: unknown): value is ProviderSettings {
   if (!value || typeof value !== "object") return false;
   const item = value as Partial<ProviderSettings>;
   return typeof item.baseUrl === "string" && typeof item.modelId === "string";
+}
+
+const MAX_KAGGLE_JOBS = 40;
+const KAGGLE_POLL_MS = 20_000;
+const KAGGLE_POLL_START_MS = 4_000;
+
+function isKaggleAccount(value: unknown): value is KaggleAccount {
+  if (!value || typeof value !== "object") return false;
+  const account = value as Partial<KaggleAccount>;
+  return (
+    typeof account.username === "string" &&
+    account.username.length > 0 &&
+    typeof account.connectedAt === "number"
+  );
+}
+
+function isKaggleJob(value: unknown): value is KaggleJob {
+  if (!value || typeof value !== "object") return false;
+  const job = value as Partial<KaggleJob>;
+  return (
+    typeof job.jobId === "string" &&
+    typeof job.username === "string" &&
+    typeof job.notebookRef === "string" &&
+    typeof job.versionLabel === "string" &&
+    typeof job.versionNumber === "number" &&
+    typeof job.submittedAt === "number" &&
+    typeof job.lastCheckedAt === "number" &&
+    isKaggleJobStatus(job.status)
+  );
+}
+
+function isSavedArtifact(value: unknown): value is SavedArtifact {
+  if (!value || typeof value !== "object") return false;
+  const artifact = value as Partial<SavedArtifact>;
+  return (
+    typeof artifact.id === "string" &&
+    typeof artifact.jobId === "string" &&
+    typeof artifact.name === "string" &&
+    typeof artifact.uri === "string" &&
+    typeof artifact.bytes === "number" &&
+    typeof artifact.savedAt === "number"
+  );
+}
+
+/** Saved Kaggle state from an older build may be partial; anything unreadable is dropped, not guessed at. */
+function parseKaggleState(value: unknown): KaggleState {
+  if (!value || typeof value !== "object") return { account: null, jobs: [], artifacts: [] };
+  const state = value as Partial<KaggleState>;
+  return {
+    account: isKaggleAccount(state.account)
+      ? { username: state.account.username, connectedAt: state.account.connectedAt }
+      : null,
+    jobs: Array.isArray(state.jobs) ? state.jobs.filter(isKaggleJob).slice(0, MAX_KAGGLE_JOBS) : [],
+    artifacts: Array.isArray(state.artifacts) ? state.artifacts.filter(isSavedArtifact) : [],
+  };
 }
 
 export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
@@ -160,31 +285,34 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
       .catch(() => setSyncStatus("failed"));
   }, []);
 
-  const syncAll = useCallback(async (account: string) => {
-    if (!isBackendAvailable()) {
-      setSyncStatus("unavailable");
-      return;
-    }
-    const run = ++syncRun.current;
-    setSyncStatus("syncing");
-    try {
-      const remote = await fetchAccountConversations();
-      if (run !== syncRun.current || userIdRef.current !== account) return;
-      const current = stateRef.current;
-      const { merged, toPush } = mergeConversations(current.conversations, remote);
-      persist({
-        ...current,
-        conversations: merged,
-        activeConversationId: merged.some((item) => item.id === current.activeConversationId)
-          ? current.activeConversationId
-          : null,
-      });
-      for (const conversation of toPush) await uploadConversation(conversation);
-      if (run === syncRun.current) setSyncStatus("synced");
-    } catch {
-      if (run === syncRun.current) setSyncStatus("failed");
-    }
-  }, [persist]);
+  const syncAll = useCallback(
+    async (account: string) => {
+      if (!isBackendAvailable()) {
+        setSyncStatus("unavailable");
+        return;
+      }
+      const run = ++syncRun.current;
+      setSyncStatus("syncing");
+      try {
+        const remote = await fetchAccountConversations();
+        if (run !== syncRun.current || userIdRef.current !== account) return;
+        const current = stateRef.current;
+        const { merged, toPush } = mergeConversations(current.conversations, remote);
+        persist({
+          ...current,
+          conversations: merged,
+          activeConversationId: merged.some((item) => item.id === current.activeConversationId)
+            ? current.activeConversationId
+            : null,
+        });
+        for (const conversation of toPush) await uploadConversation(conversation);
+        if (run === syncRun.current) setSyncStatus("synced");
+      } catch {
+        if (run === syncRun.current) setSyncStatus("failed");
+      }
+    },
+    [persist],
+  );
 
   // Chats follow the account: they load on sign-in and leave the device on sign-out or an account switch.
   useEffect(() => {
@@ -212,10 +340,13 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
     persist({ ...stateRef.current, introductionComplete: true });
   }, [persist]);
 
-  const setAppearanceMode = useCallback((mode: AppearanceMode) => {
-    colorScheme.set(mode);
-    persist({ ...stateRef.current, appearanceMode: mode });
-  }, [persist]);
+  const setAppearanceMode = useCallback(
+    (mode: AppearanceMode) => {
+      colorScheme.set(mode);
+      persist({ ...stateRef.current, appearanceMode: mode });
+    },
+    [persist],
+  );
 
   const createConversation = useCallback(() => {
     const now = Date.now();
@@ -235,85 +366,257 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
     return conversation;
   }, [persist]);
 
-  const selectConversation = useCallback((id: string) => {
-    const current = stateRef.current;
-    if (!current.conversations.some((item) => item.id === id)) return;
-    persist({ ...current, activeConversationId: id });
-  }, [persist]);
+  const selectConversation = useCallback(
+    (id: string) => {
+      const current = stateRef.current;
+      if (!current.conversations.some((item) => item.id === id)) return;
+      persist({ ...current, activeConversationId: id });
+    },
+    [persist],
+  );
 
-  const startTurn = useCallback((prompt: string) => {
-    const current = stateRef.current;
-    let conversation = current.conversations.find((item) => item.id === current.activeConversationId);
-    if (!conversation) {
+  const startTurn = useCallback(
+    (prompt: string) => {
+      const current = stateRef.current;
+      let conversation = current.conversations.find(
+        (item) => item.id === current.activeConversationId,
+      );
+      if (!conversation) {
+        const now = Date.now();
+        conversation = {
+          id: makeLocalId(),
+          title: "New chat",
+          createdAt: now,
+          updatedAt: now,
+          messages: [],
+        };
+      }
       const now = Date.now();
-      conversation = { id: makeLocalId(), title: "New chat", createdAt: now, updatedAt: now, messages: [] };
-    }
-    const now = Date.now();
-    const userMessage: ChatMessage = {
-      id: makeLocalId(), role: "user", content: prompt, status: "complete", createdAt: now,
-    };
-    const assistant: ChatMessage = {
-      id: makeLocalId(), role: "assistant", content: "", status: "streaming", createdAt: now,
-    };
-    const messages = [...conversation.messages, userMessage, assistant];
-    const nextConversation: Conversation = {
-      ...conversation,
-      title: conversation.messages.length === 0 ? titleForPrompt(prompt) : conversation.title,
-      updatedAt: now,
-      messages,
-    };
-    const next: AppState = {
-      ...current,
-      activeConversationId: conversation.id,
-      conversations: [nextConversation, ...current.conversations.filter((item) => item.id !== conversation?.id)],
-    };
-    persist(next);
-    return {
-      conversationId: nextConversation.id,
-      assistantId: assistant.id,
-      messages: messages.filter((item) => item.id !== assistant.id && (item.role === "user" || item.status === "complete")),
-    };
-  }, [persist]);
-
-  const updateAssistant = useCallback((conversationId: string, messageId: string, content: string, status: MessageStatus) => {
-    const current = stateRef.current;
-    const conversations = current.conversations.map((conversation) => {
-      if (conversation.id !== conversationId) return conversation;
-      return {
+      const userMessage: ChatMessage = {
+        id: makeLocalId(),
+        role: "user",
+        content: prompt,
+        status: "complete",
+        createdAt: now,
+      };
+      const assistant: ChatMessage = {
+        id: makeLocalId(),
+        role: "assistant",
+        content: "",
+        status: "streaming",
+        createdAt: now,
+      };
+      const messages = [...conversation.messages, userMessage, assistant];
+      const nextConversation: Conversation = {
         ...conversation,
-        updatedAt: Date.now(),
-        messages: conversation.messages.map((message) =>
-          message.id === messageId ? { ...message, content, status } : message,
+        title: conversation.messages.length === 0 ? titleForPrompt(prompt) : conversation.title,
+        updatedAt: now,
+        messages,
+      };
+      const next: AppState = {
+        ...current,
+        activeConversationId: conversation.id,
+        conversations: [
+          nextConversation,
+          ...current.conversations.filter((item) => item.id !== conversation?.id),
+        ],
+      };
+      persist(next);
+      return {
+        conversationId: nextConversation.id,
+        assistantId: assistant.id,
+        messages: messages.filter(
+          (item) =>
+            item.id !== assistant.id && (item.role === "user" || item.status === "complete"),
         ),
       };
-    });
-    persist({ ...current, conversations });
-    if (status !== "streaming") {
-      const finished = conversations.find((conversation) => conversation.id === conversationId);
-      if (finished) pushConversation(finished);
-    }
-  }, [persist, pushConversation]);
+    },
+    [persist],
+  );
 
-  const setProvider = useCallback((provider: ProviderSettings | null) => {
-    persist({ ...stateRef.current, provider });
-  }, [persist]);
+  const updateAssistant = useCallback(
+    (conversationId: string, messageId: string, content: string, status: MessageStatus) => {
+      const current = stateRef.current;
+      const conversations = current.conversations.map((conversation) => {
+        if (conversation.id !== conversationId) return conversation;
+        return {
+          ...conversation,
+          updatedAt: Date.now(),
+          messages: conversation.messages.map((message) =>
+            message.id === messageId ? { ...message, content, status } : message,
+          ),
+        };
+      });
+      persist({ ...current, conversations });
+      if (status !== "streaming") {
+        const finished = conversations.find((conversation) => conversation.id === conversationId);
+        if (finished) pushConversation(finished);
+      }
+    },
+    [persist, pushConversation],
+  );
 
-  const value = useMemo<AppStateContextValue>(() => ({
-    ready,
-    storageIssue,
-    accountEmail,
-    signedIn: userId !== null,
-    syncStatus,
-    syncNow,
-    state,
-    completeIntroduction,
-    setAppearanceMode,
-    createConversation,
-    selectConversation,
-    startTurn,
-    updateAssistant,
-    setProvider,
-  }), [ready, storageIssue, accountEmail, userId, syncStatus, syncNow, state, completeIntroduction, setAppearanceMode, createConversation, selectConversation, startTurn, updateAssistant, setProvider]);
+  const setProvider = useCallback(
+    (provider: ProviderSettings | null) => {
+      persist({ ...stateRef.current, provider });
+    },
+    [persist],
+  );
+
+  // Kaggle runs are device data like chats: they survive a restart, and the key itself stays in SecureStore.
+  const setKaggleAccount = useCallback(
+    (account: KaggleAccount | null) => {
+      const current = stateRef.current;
+      persist({ ...current, kaggle: { ...current.kaggle, account } });
+    },
+    [persist],
+  );
+
+  const saveKaggleJob = useCallback(
+    (job: KaggleJob) => {
+      const current = stateRef.current;
+      const jobs = [job, ...current.kaggle.jobs.filter((item) => item.jobId !== job.jobId)].slice(
+        0,
+        MAX_KAGGLE_JOBS,
+      );
+      persist({ ...current, kaggle: { ...current.kaggle, jobs } });
+    },
+    [persist],
+  );
+
+  const applyKaggleStatus = useCallback(
+    (jobId: string, report: StatusReport) => {
+      const current = stateRef.current;
+      const before = current.kaggle.jobs.find((job) => job.jobId === jobId);
+      if (!before) return;
+      const after = withStatus(before, report);
+      if (!statusChanged(before, after)) return;
+      const jobs = current.kaggle.jobs.map((job) => (job.jobId === jobId ? after : job));
+      persist({ ...current, kaggle: { ...current.kaggle, jobs } });
+    },
+    [persist],
+  );
+
+  const updateKaggleJob = useCallback(
+    (jobId: string, patch: Partial<KaggleJob>) => {
+      const current = stateRef.current;
+      const jobs = current.kaggle.jobs.map((job) =>
+        job.jobId === jobId ? { ...job, ...patch } : job,
+      );
+      persist({ ...current, kaggle: { ...current.kaggle, jobs } });
+    },
+    [persist],
+  );
+
+  const addKaggleArtifacts = useCallback(
+    (artifacts: SavedArtifact[]) => {
+      if (artifacts.length === 0) return;
+      const current = stateRef.current;
+      const incoming = new Set(artifacts.map((item) => item.id));
+      const kept = current.kaggle.artifacts.filter((item) => !incoming.has(item.id));
+      persist({
+        ...current,
+        kaggle: { ...current.kaggle, artifacts: [...artifacts, ...kept].slice(0, 500) },
+      });
+    },
+    [persist],
+  );
+
+  const removeKaggleArtifact = useCallback(
+    (id: string) => {
+      const current = stateRef.current;
+      const artifacts = current.kaggle.artifacts.filter((item) => item.id !== id);
+      persist({ ...current, kaggle: { ...current.kaggle, artifacts } });
+    },
+    [persist],
+  );
+
+  // A run left queued or running is followed from any screen the app is on, including after a restart. Polling
+  // only reads: no path here can queue a second run, so a retry or a wake-up can never double-submit.
+  const kaggleUsername = state.kaggle.account?.username ?? null;
+  const hasActiveKaggleRun = state.kaggle.jobs.some((job) => isActiveStatus(job.status));
+
+  useEffect(() => {
+    if (!ready || !kaggleUsername || !hasActiveKaggleRun) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const poll = async () => {
+      const credential = await readKaggleCredential().catch(() => null);
+      if (cancelled || !credential) return;
+      const pending = stateRef.current.kaggle.jobs
+        .filter((job) => isActiveStatus(job.status))
+        .slice(0, 4);
+      let failures = 0;
+      for (const job of pending) {
+        if (cancelled) return;
+        try {
+          const report = await fetchKaggleStatus(credential, job);
+          if (cancelled) return;
+          applyKaggleStatus(job.jobId, report);
+        } catch {
+          failures += 1;
+          // Two failures in a row mean an offline device or a key Kaggle no longer accepts; the next
+          // screen open or submission retries, so the app does not hammer Kaggle.
+          if (failures >= 2) break;
+        }
+      }
+      if (!cancelled) timer = setTimeout(() => void poll(), KAGGLE_POLL_MS);
+    };
+
+    timer = setTimeout(() => void poll(), KAGGLE_POLL_START_MS);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [ready, kaggleUsername, hasActiveKaggleRun, applyKaggleStatus]);
+
+  const value = useMemo<AppStateContextValue>(
+    () => ({
+      ready,
+      storageIssue,
+      accountEmail,
+      signedIn: userId !== null,
+      syncStatus,
+      syncNow,
+      state,
+      completeIntroduction,
+      setAppearanceMode,
+      createConversation,
+      selectConversation,
+      startTurn,
+      updateAssistant,
+      setProvider,
+      setKaggleAccount,
+      saveKaggleJob,
+      applyKaggleStatus,
+      updateKaggleJob,
+      addKaggleArtifacts,
+      removeKaggleArtifact,
+    }),
+    [
+      ready,
+      storageIssue,
+      accountEmail,
+      userId,
+      syncStatus,
+      syncNow,
+      state,
+      completeIntroduction,
+      setAppearanceMode,
+      createConversation,
+      selectConversation,
+      startTurn,
+      updateAssistant,
+      setProvider,
+      setKaggleAccount,
+      saveKaggleJob,
+      applyKaggleStatus,
+      updateKaggleJob,
+      addKaggleArtifacts,
+      removeKaggleArtifact,
+    ],
+  );
 
   return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
 }

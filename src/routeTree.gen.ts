@@ -12,8 +12,14 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApiPublicAccountRouteImport } from './routes/api/public/account'
 import { Route as ApiPublicConversationsRouteImport } from './routes/api/public/conversations'
+import { Route as ApiPublicKaggleRouteImport } from './routes/api/public/kaggle'
 import { Route as ApiPublicVersionRouteImport } from './routes/api/public/version'
 import { Route as ApiPublicConversationsIdRouteImport } from './routes/api/public/conversations.$id'
+import { Route as ApiPublicKaggleJobsRouteImport } from './routes/api/public/kaggle.jobs'
+import { Route as ApiPublicKaggleJobsCancelRouteImport } from './routes/api/public/kaggle.jobs.cancel'
+import { Route as ApiPublicKaggleJobsLogsRouteImport } from './routes/api/public/kaggle.jobs.logs'
+import { Route as ApiPublicKaggleJobsOutputsRouteImport } from './routes/api/public/kaggle.jobs.outputs'
+import { Route as ApiPublicKaggleJobsStatusRouteImport } from './routes/api/public/kaggle.jobs.status'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -30,6 +36,11 @@ const ApiPublicConversationsRoute = ApiPublicConversationsRouteImport.update({
   path: '/api/public/conversations',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicKaggleRoute = ApiPublicKaggleRouteImport.update({
+  id: '/api/public/kaggle',
+  path: '/api/public/kaggle',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicVersionRoute = ApiPublicVersionRouteImport.update({
   id: '/api/public/version',
   path: '/api/public/version',
@@ -41,28 +52,74 @@ const ApiPublicConversationsIdRoute =
     path: '/$id',
     getParentRoute: () => ApiPublicConversationsRoute,
   } as any)
+const ApiPublicKaggleJobsRoute = ApiPublicKaggleJobsRouteImport.update({
+  id: '/jobs',
+  path: '/jobs',
+  getParentRoute: () => ApiPublicKaggleRoute,
+} as any)
+const ApiPublicKaggleJobsCancelRoute =
+  ApiPublicKaggleJobsCancelRouteImport.update({
+    id: '/cancel',
+    path: '/cancel',
+    getParentRoute: () => ApiPublicKaggleJobsRoute,
+  } as any)
+const ApiPublicKaggleJobsLogsRoute = ApiPublicKaggleJobsLogsRouteImport.update({
+  id: '/logs',
+  path: '/logs',
+  getParentRoute: () => ApiPublicKaggleJobsRoute,
+} as any)
+const ApiPublicKaggleJobsOutputsRoute =
+  ApiPublicKaggleJobsOutputsRouteImport.update({
+    id: '/outputs',
+    path: '/outputs',
+    getParentRoute: () => ApiPublicKaggleJobsRoute,
+  } as any)
+const ApiPublicKaggleJobsStatusRoute =
+  ApiPublicKaggleJobsStatusRouteImport.update({
+    id: '/status',
+    path: '/status',
+    getParentRoute: () => ApiPublicKaggleJobsRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/api/public/account': typeof ApiPublicAccountRoute
   '/api/public/conversations': typeof ApiPublicConversationsRouteWithChildren
+  '/api/public/kaggle': typeof ApiPublicKaggleRouteWithChildren
   '/api/public/version': typeof ApiPublicVersionRoute
   '/api/public/conversations/$id': typeof ApiPublicConversationsIdRoute
+  '/api/public/kaggle/jobs': typeof ApiPublicKaggleJobsRouteWithChildren
+  '/api/public/kaggle/jobs/cancel': typeof ApiPublicKaggleJobsCancelRoute
+  '/api/public/kaggle/jobs/logs': typeof ApiPublicKaggleJobsLogsRoute
+  '/api/public/kaggle/jobs/outputs': typeof ApiPublicKaggleJobsOutputsRoute
+  '/api/public/kaggle/jobs/status': typeof ApiPublicKaggleJobsStatusRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/api/public/account': typeof ApiPublicAccountRoute
   '/api/public/conversations': typeof ApiPublicConversationsRouteWithChildren
+  '/api/public/kaggle': typeof ApiPublicKaggleRouteWithChildren
   '/api/public/version': typeof ApiPublicVersionRoute
   '/api/public/conversations/$id': typeof ApiPublicConversationsIdRoute
+  '/api/public/kaggle/jobs': typeof ApiPublicKaggleJobsRouteWithChildren
+  '/api/public/kaggle/jobs/cancel': typeof ApiPublicKaggleJobsCancelRoute
+  '/api/public/kaggle/jobs/logs': typeof ApiPublicKaggleJobsLogsRoute
+  '/api/public/kaggle/jobs/outputs': typeof ApiPublicKaggleJobsOutputsRoute
+  '/api/public/kaggle/jobs/status': typeof ApiPublicKaggleJobsStatusRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/api/public/account': typeof ApiPublicAccountRoute
   '/api/public/conversations': typeof ApiPublicConversationsRouteWithChildren
+  '/api/public/kaggle': typeof ApiPublicKaggleRouteWithChildren
   '/api/public/version': typeof ApiPublicVersionRoute
   '/api/public/conversations/$id': typeof ApiPublicConversationsIdRoute
+  '/api/public/kaggle/jobs': typeof ApiPublicKaggleJobsRouteWithChildren
+  '/api/public/kaggle/jobs/cancel': typeof ApiPublicKaggleJobsCancelRoute
+  '/api/public/kaggle/jobs/logs': typeof ApiPublicKaggleJobsLogsRoute
+  '/api/public/kaggle/jobs/outputs': typeof ApiPublicKaggleJobsOutputsRoute
+  '/api/public/kaggle/jobs/status': typeof ApiPublicKaggleJobsStatusRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -70,28 +127,47 @@ export interface FileRouteTypes {
     | '/'
     | '/api/public/account'
     | '/api/public/conversations'
+    | '/api/public/kaggle'
     | '/api/public/version'
     | '/api/public/conversations/$id'
+    | '/api/public/kaggle/jobs'
+    | '/api/public/kaggle/jobs/cancel'
+    | '/api/public/kaggle/jobs/logs'
+    | '/api/public/kaggle/jobs/outputs'
+    | '/api/public/kaggle/jobs/status'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/api/public/account'
     | '/api/public/conversations'
+    | '/api/public/kaggle'
     | '/api/public/version'
     | '/api/public/conversations/$id'
+    | '/api/public/kaggle/jobs'
+    | '/api/public/kaggle/jobs/cancel'
+    | '/api/public/kaggle/jobs/logs'
+    | '/api/public/kaggle/jobs/outputs'
+    | '/api/public/kaggle/jobs/status'
   id:
     | '__root__'
     | '/'
     | '/api/public/account'
     | '/api/public/conversations'
+    | '/api/public/kaggle'
     | '/api/public/version'
     | '/api/public/conversations/$id'
+    | '/api/public/kaggle/jobs'
+    | '/api/public/kaggle/jobs/cancel'
+    | '/api/public/kaggle/jobs/logs'
+    | '/api/public/kaggle/jobs/outputs'
+    | '/api/public/kaggle/jobs/status'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ApiPublicAccountRoute: typeof ApiPublicAccountRoute
   ApiPublicConversationsRoute: typeof ApiPublicConversationsRouteWithChildren
+  ApiPublicKaggleRoute: typeof ApiPublicKaggleRouteWithChildren
   ApiPublicVersionRoute: typeof ApiPublicVersionRoute
 }
 
@@ -118,6 +194,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicConversationsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/kaggle': {
+      id: '/api/public/kaggle'
+      path: '/api/public/kaggle'
+      fullPath: '/api/public/kaggle'
+      preLoaderRoute: typeof ApiPublicKaggleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/version': {
       id: '/api/public/version'
       path: '/api/public/version'
@@ -131,6 +214,41 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/public/conversations/$id'
       preLoaderRoute: typeof ApiPublicConversationsIdRouteImport
       parentRoute: typeof ApiPublicConversationsRoute
+    }
+    '/api/public/kaggle/jobs': {
+      id: '/api/public/kaggle/jobs'
+      path: '/jobs'
+      fullPath: '/api/public/kaggle/jobs'
+      preLoaderRoute: typeof ApiPublicKaggleJobsRouteImport
+      parentRoute: typeof ApiPublicKaggleRoute
+    }
+    '/api/public/kaggle/jobs/cancel': {
+      id: '/api/public/kaggle/jobs/cancel'
+      path: '/cancel'
+      fullPath: '/api/public/kaggle/jobs/cancel'
+      preLoaderRoute: typeof ApiPublicKaggleJobsCancelRouteImport
+      parentRoute: typeof ApiPublicKaggleJobsRoute
+    }
+    '/api/public/kaggle/jobs/logs': {
+      id: '/api/public/kaggle/jobs/logs'
+      path: '/logs'
+      fullPath: '/api/public/kaggle/jobs/logs'
+      preLoaderRoute: typeof ApiPublicKaggleJobsLogsRouteImport
+      parentRoute: typeof ApiPublicKaggleJobsRoute
+    }
+    '/api/public/kaggle/jobs/outputs': {
+      id: '/api/public/kaggle/jobs/outputs'
+      path: '/outputs'
+      fullPath: '/api/public/kaggle/jobs/outputs'
+      preLoaderRoute: typeof ApiPublicKaggleJobsOutputsRouteImport
+      parentRoute: typeof ApiPublicKaggleJobsRoute
+    }
+    '/api/public/kaggle/jobs/status': {
+      id: '/api/public/kaggle/jobs/status'
+      path: '/status'
+      fullPath: '/api/public/kaggle/jobs/status'
+      preLoaderRoute: typeof ApiPublicKaggleJobsStatusRouteImport
+      parentRoute: typeof ApiPublicKaggleJobsRoute
     }
   }
 }
@@ -149,10 +267,40 @@ const ApiPublicConversationsRouteWithChildren =
     ApiPublicConversationsRouteChildren,
   )
 
+interface ApiPublicKaggleJobsRouteChildren {
+  ApiPublicKaggleJobsCancelRoute: typeof ApiPublicKaggleJobsCancelRoute
+  ApiPublicKaggleJobsLogsRoute: typeof ApiPublicKaggleJobsLogsRoute
+  ApiPublicKaggleJobsOutputsRoute: typeof ApiPublicKaggleJobsOutputsRoute
+  ApiPublicKaggleJobsStatusRoute: typeof ApiPublicKaggleJobsStatusRoute
+}
+
+const ApiPublicKaggleJobsRouteChildren: ApiPublicKaggleJobsRouteChildren = {
+  ApiPublicKaggleJobsCancelRoute: ApiPublicKaggleJobsCancelRoute,
+  ApiPublicKaggleJobsLogsRoute: ApiPublicKaggleJobsLogsRoute,
+  ApiPublicKaggleJobsOutputsRoute: ApiPublicKaggleJobsOutputsRoute,
+  ApiPublicKaggleJobsStatusRoute: ApiPublicKaggleJobsStatusRoute,
+}
+
+const ApiPublicKaggleJobsRouteWithChildren =
+  ApiPublicKaggleJobsRoute._addFileChildren(ApiPublicKaggleJobsRouteChildren)
+
+interface ApiPublicKaggleRouteChildren {
+  ApiPublicKaggleJobsRoute: typeof ApiPublicKaggleJobsRouteWithChildren
+}
+
+const ApiPublicKaggleRouteChildren: ApiPublicKaggleRouteChildren = {
+  ApiPublicKaggleJobsRoute: ApiPublicKaggleJobsRouteWithChildren,
+}
+
+const ApiPublicKaggleRouteWithChildren = ApiPublicKaggleRoute._addFileChildren(
+  ApiPublicKaggleRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ApiPublicAccountRoute: ApiPublicAccountRoute,
   ApiPublicConversationsRoute: ApiPublicConversationsRouteWithChildren,
+  ApiPublicKaggleRoute: ApiPublicKaggleRouteWithChildren,
   ApiPublicVersionRoute: ApiPublicVersionRoute,
 }
 export const routeTree = rootRouteImport
