@@ -1,9 +1,10 @@
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useState } from "react";
-import { FlatList, Pressable, View } from "react-native";
+import { FlatList, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useTabBarClearance } from "@/components/floating-tab-bar";
 import { EmptyState } from "@/components/native";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
@@ -18,12 +19,17 @@ export default function LibraryScreen() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const toast = useToast();
+  const barClearance = useTabBarClearance();
   const { ready, state, removeKaggleArtifact } = useEmptyFaceState();
   const [issue, setIssue] = useState<string | null>(null);
 
   const artifacts = useMemo(
     () => [...state.kaggle.artifacts].sort((a, b) => b.savedAt - a.savedAt),
     [state.kaggle.artifacts],
+  );
+  const jobIds = useMemo(
+    () => new Set(state.kaggle.jobs.map((job) => job.jobId)),
+    [state.kaggle.jobs],
   );
   const artifactKey = artifacts.map((artifact) => artifact.uri).join("|");
 
@@ -101,7 +107,7 @@ export default function LibraryScreen() {
         <FlatList
           data={artifacts}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
+          contentContainerStyle={{ paddingBottom: Platform.OS === "web" ? barClearance : 32 }}
           ItemSeparatorComponent={() => <View className="ml-[64px] h-hairline bg-border" />}
           renderItem={({ item }) => (
             <View className="flex-row items-center gap-3 px-5 py-3">
@@ -123,6 +129,20 @@ export default function LibraryScreen() {
                   </Text>
                 </View>
               </Pressable>
+              {jobIds.has(item.jobId) ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`View the run that made ${item.name}`}
+                  className="min-h-[44px] min-w-[44px] items-center justify-center"
+                  onPress={() => router.push(`/kaggle-job?jobId=${encodeURIComponent(item.jobId)}`)}
+                >
+                  <SymbolView
+                    {...symbolProps("clock.arrow.circlepath", { android: "history" })}
+                    size={20}
+                    tintColor={colors.mutedForeground}
+                  />
+                </Pressable>
+              ) : null}
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Remove ${item.name}`}

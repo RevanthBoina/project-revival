@@ -24,10 +24,12 @@ import { readKaggleCredential } from "./kaggle-credential";
 import {
   isActiveStatus,
   isKaggleJobStatus,
+  isKaggleRunConfig,
   statusChanged,
   withStatus,
   type KaggleAccount,
   type KaggleJob,
+  type KaggleRunConfig,
   type SavedArtifact,
   type StatusReport,
 } from "./kaggle";
@@ -48,6 +50,8 @@ export interface KaggleState {
   account: KaggleAccount | null;
   jobs: KaggleJob[];
   artifacts: SavedArtifact[];
+  /** What the last submitted run was made of, so the next one starts from it. */
+  lastRun: KaggleRunConfig | null;
 }
 
 export interface AppState {
@@ -90,7 +94,8 @@ interface AppStateContextValue {
   ): void;
   setProvider(provider: ProviderSettings | null): void;
   setKaggleAccount(account: KaggleAccount | null): void;
-  saveKaggleJob(job: KaggleJob): void;
+  /** Stores a submitted run; `run` is what it was made of, kept as the starting point for the next one. */
+  saveKaggleJob(job: KaggleJob, run?: KaggleRunConfig): void;
   /** Folds one status answer into the stored run, closing it when Kaggle has finished with it. */
   applyKaggleStatus(jobId: string, report: StatusReport): void;
   updateKaggleJob(jobId: string, patch: Partial<KaggleJob>): void;
@@ -107,7 +112,7 @@ const initialState: AppState = {
   activeConversationId: null,
   conversations: [],
   syncedUserId: null,
-  kaggle: { account: null, jobs: [], artifacts: [] },
+  kaggle: { account: null, jobs: [], artifacts: [], lastRun: null },
 };
 
 const AppStateContext = createContext<AppStateContextValue | null>(null);
@@ -222,7 +227,7 @@ function isSavedArtifact(value: unknown): value is SavedArtifact {
 
 /** Saved Kaggle state from an older build may be partial; anything unreadable is dropped, not guessed at. */
 function parseKaggleState(value: unknown): KaggleState {
-  if (!value || typeof value !== "object") return { account: null, jobs: [], artifacts: [] };
+  if (!value || typeof value !== "object") return { account: null, jobs: [], artifacts: [], lastRun: null };
   const state = value as Partial<KaggleState>;
   return {
     account: isKaggleAccount(state.account)
@@ -230,6 +235,7 @@ function parseKaggleState(value: unknown): KaggleState {
       : null,
     jobs: Array.isArray(state.jobs) ? state.jobs.filter(isKaggleJob).slice(0, MAX_KAGGLE_JOBS) : [],
     artifacts: Array.isArray(state.artifacts) ? state.artifacts.filter(isSavedArtifact) : [],
+    lastRun: isKaggleRunConfig(state.lastRun) ? state.lastRun : null,
   };
 }
 
@@ -473,13 +479,16 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
   );
 
   const saveKaggleJob = useCallback(
-    (job: KaggleJob) => {
+    (job: KaggleJob, run?: KaggleRunConfig) => {
       const current = stateRef.current;
       const jobs = [job, ...current.kaggle.jobs.filter((item) => item.jobId !== job.jobId)].slice(
         0,
         MAX_KAGGLE_JOBS,
       );
-      persist({ ...current, kaggle: { ...current.kaggle, jobs } });
+      persist({
+        ...current,
+        kaggle: { ...current.kaggle, jobs, lastRun: run ?? current.kaggle.lastRun },
+      });
     },
     [persist],
   );

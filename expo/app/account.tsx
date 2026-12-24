@@ -1,5 +1,5 @@
-import { router } from "expo-router";
-import { useState } from "react";
+import { router, useLocalSearchParams } from "expo-router";
+import { useEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "expo-symbols";
@@ -26,6 +26,15 @@ export default function AccountScreen() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const { signedIn, accountEmail, syncStatus, syncNow } = useEmptyFaceState();
+  const params = useLocalSearchParams<{ then?: string }>();
+  const wasSignedIn = useRef(signedIn);
+
+  // Opened from a screen that needs an account: once sign-in lands, go straight back to it.
+  useEffect(() => {
+    const justSignedIn = signedIn && !wasSignedIn.current;
+    wasSignedIn.current = signedIn;
+    if (justSignedIn && params.then === "back" && router.canGoBack()) router.back();
+  }, [signedIn, params.then]);
 
   return (
     <KeyboardAvoidingView className="flex-1 bg-background" behavior={Platform.OS === "ios" ? "padding" : "height"}>

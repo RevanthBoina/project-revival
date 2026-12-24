@@ -38,6 +38,11 @@ export default function DataPrivacyScreen() {
         <Text className="text-[16px] leading-6 text-foreground">
           On a phone, the key is stored in encrypted device storage. In the browser preview, it is held in memory only and cleared when the page closes. Your key is never synced to your account. Disconnecting removes the saved key but keeps conversation history.
         </Text>
+
+        <Text className="mb-2 mt-7 text-[17px] font-semibold">When you connect Kaggle</Text>
+        <Text className="text-[16px] leading-6 text-foreground">
+          Kaggle compute needs you to be signed in to EmptyFace. Your Kaggle API key is stored in encrypted device storage on a phone, and in memory only in the browser. It is sent to EmptyFace’s server only for the moment a request is passed on to Kaggle, and is never saved there or synced to your account. The notebook code you submit runs on your own Kaggle account under Kaggle’s terms. Your list of runs, their logs and the files you save to Library stay on this device. Disconnecting deletes the key from this device and keeps your runs and saved files.
+        </Text>
       </ScrollView>
     </View>
   );

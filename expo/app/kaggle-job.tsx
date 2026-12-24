@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { SignInNotice } from "@/components/kaggle/SignInNotice";
 import { StatusPill } from "@/components/kaggle/StatusPill";
 import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
@@ -18,7 +19,7 @@ import {
   stopKaggleRun,
 } from "@/lib/kaggle-api";
 import { readKaggleCredential, type KaggleCredential } from "@/lib/kaggle-credential";
-import { ArtifactSaveError, saveArtifactFile } from "@/lib/kaggle-files";
+import { ArtifactSaveError, openArtifact, saveArtifactFile } from "@/lib/kaggle-files";
 import { isActiveStatus, makeArtifactId, relativeTime, statusLabel } from "@/lib/kaggle";
 import { symbolProps } from "@/lib/symbols";
 import { useThemeColors } from "@/lib/theme";
@@ -32,7 +33,7 @@ export default function KaggleJobScreen() {
   const toast = useToast();
   const params = useLocalSearchParams<{ jobId?: string }>();
   const jobId = typeof params.jobId === "string" ? params.jobId : "";
-  const { ready, state, applyKaggleStatus, updateKaggleJob, addKaggleArtifacts } =
+  const { ready, state, signedIn, applyKaggleStatus, updateKaggleJob, addKaggleArtifacts } =
     useEmptyFaceState();
   const job = state.kaggle.jobs.find((item) => item.jobId === jobId) ?? null;
 
@@ -42,6 +43,11 @@ export default function KaggleJobScreen() {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
+  const [keyMissing, setKeyMissing] = useState(false);
+  const missingKey = () => {
+    setKeyMissing(true);
+    setError("Your Kaggle API key is no longer on this device.");
+  };
 
   const notebookRef = job?.notebookRef ?? "";
   const versionLabel = job?.versionLabel ?? "";
@@ -109,10 +115,11 @@ export default function KaggleJobScreen() {
 
   const withCredential = async (action: (credential: KaggleCredential) => Promise<void>) => {
     setError(null);
+    setKeyMissing(false);
     try {
       const credential = await readKaggleCredential();
       if (!credential) {
-        setError("The Kaggle API key is not on this device. Connect again in Profile.");
+        missingKey();
         return;
       }
       await action(credential);
@@ -150,7 +157,7 @@ export default function KaggleJobScreen() {
     try {
       const credential = await readKaggleCredential();
       if (!credential) {
-        setError("The Kaggle API key is not on this device. Connect again in Profile.");
+        missingKey();
         return;
       }
       // Kaggle's links expire quickly, so take a fresh one right before downloading.
@@ -194,7 +201,7 @@ export default function KaggleJobScreen() {
     try {
       const credential = await readKaggleCredential();
       if (!credential) {
-        setError("The Kaggle API key is not on this device. Connect again in Profile.");
+        missingKey();
         return;
       }
       const result = await stopKaggleRun(credential, job);
@@ -241,7 +248,19 @@ export default function KaggleJobScreen() {
     );
   }
 
-  const savedIds = new Set(state.kaggle.artifacts.map((artifact) => artifact.id));
+  const savedById = new Map(state.kaggle.artifacts.map((artifact) => [artifact.id, artifact]));
+  const savedHere = state.kaggle.artifacts.some((artifact) => artifact.jobId === job.jobId);
+
+  const openSaved = async (id: string) => {
+    const artifact = savedById.get(id);
+    if (!artifact) return;
+    setError(null);
+    try {
+      await openArtifact(artifact.uri, artifact.name);
+    } catch {
+      setError(`${artifact.name} could not be opened on this device.`);
+    }
+  };
   const outputs = job.outputs ?? [];
 
   return (
@@ -293,7 +312,7 @@ export default function KaggleJobScreen() {
           </Text>
           <Pressable
             accessibilityRole="button"
-            className="mt-3 min-h-[40px] flex-row items-center gap-2 self-start rounded-control bg-primary/15 px-3 active:bg-primary/20"
+            className="mt-3 min-h-[44px] flex-row items-center gap-2 self-start rounded-control bg-primary/15 px-3 active:bg-primary/20"
             onPress={() => void WebBrowser.openBrowserAsync(job.notebookUrl)}
           >
             <SymbolView
@@ -304,6 +323,13 @@ export default function KaggleJobScreen() {
             <Text className="text-sm font-semibold text-primary">Open on Kaggle</Text>
           </Pressable>
         </View>
+
+        {!signedIn ? (
+          <SignInNotice
+            className="mt-4"
+            detail="You’re signed out of EmptyFace. Sign in to check this run, load its log and save its files."
+          />
+        ) : null}
 
         {job.failureMessage ? (
           <View className="mt-4 rounded-card bg-destructive/10 p-4">
@@ -356,6 +382,16 @@ export default function KaggleJobScreen() {
           </View>
         ) : null}
 
+        {!active ? (
+          <Button
+            variant="tinted"
+            className="mt-4 min-h-[52px]"
+            onPress={() => router.push(`/kaggle-run?from=${encodeURIComponent(job.jobId)}`)}
+          >
+            {job.status === "error" ? "Edit and run again" : "Run a new version"}
+          </Button>
+        ) : null}
+
         <View className="mt-6">
           <View className="flex-row items-center justify-between pb-2">
             <Text className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -364,7 +400,7 @@ export default function KaggleJobScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Load logs"
-              className="min-h-[32px] px-2"
+              className="min-h-[44px] min-w-[44px] items-end justify-center px-2"
               onPress={loadLogs}
             >
               <Text className="text-sm font-medium text-primary">
@@ -398,7 +434,7 @@ export default function KaggleJobScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Refresh output files"
-              className="min-h-[32px] px-2"
+              className="min-h-[44px] min-w-[44px] items-end justify-center px-2"
               onPress={refresh}
             >
               <Text className="text-sm font-medium text-primary">Refresh</Text>
@@ -413,7 +449,8 @@ export default function KaggleJobScreen() {
           ) : (
             <View className="rounded-card bg-card">
               {outputs.map((file, index) => {
-                const saved = savedIds.has(makeArtifactId(job.jobId, file.name));
+                const artifactId = makeArtifactId(job.jobId, file.name);
+                const saved = savedById.has(artifactId);
                 const saving = busy === `save:${file.name}`;
                 return (
                   <View key={file.name}>
@@ -430,13 +467,15 @@ export default function KaggleJobScreen() {
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={
-                          saved ? `${file.name} is saved` : `Save ${file.name} to Library`
+                          saved ? `Open ${file.name}` : `Save ${file.name} to Library`
                         }
-                        className="min-h-[36px] min-w-[64px] items-center justify-center rounded-control bg-primary/15 px-3 active:bg-primary/20"
-                        onPress={() => (saved ? undefined : saveFile(file.name))}
+                        className={`min-h-[44px] min-w-[72px] items-center justify-center rounded-control px-3 ${saved ? "bg-secondary active:opacity-70" : "bg-primary/15 active:bg-primary/20"}`}
+                        onPress={() => (saved ? void openSaved(artifactId) : void saveFile(file.name))}
                       >
-                        <Text className="text-[13px] font-semibold text-primary">
-                          {saved ? "Saved" : saving ? "Saving…" : "Save"}
+                        <Text
+                          className={`text-[13px] font-semibold ${saved ? "text-foreground" : "text-primary"}`}
+                        >
+                          {saved ? "Open" : saving ? "Saving…" : "Save"}
                         </Text>
                       </Pressable>
                     </View>
@@ -449,6 +488,11 @@ export default function KaggleJobScreen() {
             Files download straight from Kaggle to this device. A file is added to Library only
             after it is written and checked.
           </Text>
+          {savedHere ? (
+            <Button variant="ghost" className="mt-2" onPress={() => router.navigate("/library")}>
+              View saved files in Library
+            </Button>
+          ) : null}
         </View>
 
         {note ? <Text className="mt-4 text-sm text-muted-foreground">{note}</Text> : null}
@@ -456,6 +500,11 @@ export default function KaggleJobScreen() {
           <Text accessibilityRole="alert" className="mt-4 text-[14px] leading-5 text-destructive">
             {error}
           </Text>
+        ) : null}
+        {keyMissing ? (
+          <Button variant="tinted" className="mt-3" onPress={() => router.navigate("/kaggle")}>
+            Reconnect Kaggle
+          </Button>
         ) : null}
       </ScrollView>
     </View>

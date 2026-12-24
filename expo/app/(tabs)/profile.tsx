@@ -111,7 +111,12 @@ export default function ProfileScreen() {
               tintColor={colors.mutedForeground}
             />
           </Pressable>
-          <View className="mx-5 h-hairline bg-border" />
+        </View>
+
+        <View className="mb-8">
+          <Text className="px-5 pb-2 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Compute
+          </Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={

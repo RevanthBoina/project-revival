@@ -253,3 +253,34 @@ export function statusChanged(before: KaggleJob, after: KaggleJob): boolean {
     before.completedAt !== after.completedAt
   );
 }
+
+/** A dataset to attach, as `owner/dataset-slug`; accepts a pasted kaggle.com/datasets link too. */
+export function normalizeDatasetRef(value: string): string | null {
+  const text = value
+    .trim()
+    .replace(/^https?:\/\/(www\.)?kaggle\.com\/datasets\//i, "")
+    .replace(/[?#].*$/, "")
+    .replace(/\/+$/, "");
+  return normalizeNotebookRef(text);
+}
+
+/** Kaggle attaches at most this many datasets to one run. */
+export const MAX_DATASET_SOURCES = 10;
+
+/** The last run the person submitted, kept so the next one starts from it instead of a blank form. */
+export function isKaggleRunConfig(value: unknown): value is KaggleRunConfig {
+  if (!value || typeof value !== "object") return false;
+  const run = value as Partial<KaggleRunConfig>;
+  return (
+    typeof run.notebookRef === "string" &&
+    typeof run.title === "string" &&
+    typeof run.code === "string" &&
+    (run.language === "python" || run.language === "r") &&
+    (run.kernelType === "script" || run.kernelType === "notebook") &&
+    (run.accelerator === "cpu" || run.accelerator === "gpu" || run.accelerator === "tpu") &&
+    typeof run.internet === "boolean" &&
+    typeof run.sessionTimeoutSeconds === "number" &&
+    Array.isArray(run.datasetSources) &&
+    run.datasetSources.every((item) => typeof item === "string")
+  );
+}

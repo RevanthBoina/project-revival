@@ -1,9 +1,11 @@
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { SignInNotice } from "@/components/kaggle/SignInNotice";
+import { Toggle } from "@/components/native";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Text } from "@/components/ui/Text";
@@ -11,11 +13,15 @@ import { useEmptyFaceState } from "@/lib/app-state";
 import { describeKaggleFailure, submitKaggleRun } from "@/lib/kaggle-api";
 import { readKaggleCredential } from "@/lib/kaggle-credential";
 import {
+  MAX_DATASET_SOURCES,
+  isActiveStatus,
   makeIdempotencyKey,
+  normalizeDatasetRef,
   normalizeNotebookRef,
   notebookTemplate,
   slugForTitle,
   type KaggleAccelerator,
+  type KaggleRunConfig,
 } from "@/lib/kaggle";
 import { symbolProps } from "@/lib/symbols";
 import { useThemeColors } from "@/lib/theme";
@@ -33,7 +39,9 @@ const ACCELERATORS: { label: string; value: KaggleAccelerator; detail: string }[
 export default function KaggleRunScreen() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
-  const { state, saveKaggleJob } = useEmptyFaceState();
+  const params = useLocalSearchParams<{ from?: string }>();
+  const fromJobId = typeof params.from === "string" ? params.from : "";
+  const { ready, state, signedIn, saveKaggleJob } = useEmptyFaceState();
   const account = state.kaggle.account;
 
   const [title, setTitle] = useState("EmptyFace run");
@@ -43,12 +51,43 @@ export default function KaggleRunScreen() {
   const [accelerator, setAccelerator] = useState<KaggleAccelerator>("cpu");
   const [internet, setInternet] = useState(true);
   const [minutes, setMinutes] = useState("20");
+  const [datasets, setDatasets] = useState<string[]>([]);
+  const [datasetDraft, setDatasetDraft] = useState("");
+  const [datasetIssue, setDatasetIssue] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [keyMissing, setKeyMissing] = useState(false);
   // One key per attempt: a retry after a lost answer returns the same run instead of queueing a second one.
   const idempotencyKey = useRef(makeIdempotencyKey());
   // The starting template mentions the notebook reference; fill it in once the slug settles.
   const templateFilled = useRef(false);
+  const seeded = useRef(false);
+
+  // Start from the run this continues, or from the last one submitted, never from a blank form.
+  useEffect(() => {
+    if (!ready || seeded.current) return;
+    seeded.current = true;
+    const source = fromJobId
+      ? (state.kaggle.jobs.find((job) => job.jobId === fromJobId) ?? null)
+      : null;
+    const last = state.kaggle.lastRun;
+    const base = source ? (last && last.notebookRef === source.notebookRef ? last : null) : last;
+    if (source) {
+      if (source.title) setTitle(source.title);
+      setSlug(source.notebookRef.split("/")[1] ?? "");
+    }
+    if (base) {
+      setTitle(base.title);
+      setSlug(base.notebookRef.split("/")[1] ?? "");
+      setCode(base.code);
+      setLanguage(base.language);
+      setAccelerator(base.accelerator);
+      setInternet(base.internet);
+      setMinutes(String(Math.max(1, Math.round(base.sessionTimeoutSeconds / 60))));
+      setDatasets(base.datasetSources.slice(0, MAX_DATASET_SOURCES));
+      templateFilled.current = true;
+    }
+  }, [ready, fromJobId, state.kaggle.jobs, state.kaggle.lastRun]);
 
   const derivedSlug = useMemo(() => slugForTitle(title), [title]);
   const notebookRef = useMemo(() => {
@@ -57,25 +96,53 @@ export default function KaggleRunScreen() {
   }, [account, derivedSlug, slug]);
 
   useEffect(() => {
-    if (templateFilled.current || !notebookRef) return;
+    if (!ready || templateFilled.current || !notebookRef) return;
     templateFilled.current = true;
     setCode((current) =>
       current === notebookTemplate("", "python")
         ? notebookTemplate(notebookRef, "python")
         : current,
     );
-  }, [notebookRef]);
+  }, [ready, notebookRef]);
+
+  // A notebook runs one version at a time; the run already going is one tap away instead of an error.
+  const runInProgress = notebookRef
+    ? (state.kaggle.jobs.find(
+        (job) => job.notebookRef === notebookRef && isActiveStatus(job.status),
+      ) ?? null)
+    : null;
 
   const applyTemplate = (nextLanguage: "python" | "r") => {
     setLanguage(nextLanguage);
     setCode(notebookTemplate(notebookRef ?? "", nextLanguage));
   };
 
+  const addDataset = () => {
+    setDatasetIssue(null);
+    const ref = normalizeDatasetRef(datasetDraft);
+    if (!ref) {
+      setDatasetIssue("Use owner/dataset-name, or paste the dataset’s link from Kaggle.");
+      return;
+    }
+    if (datasets.includes(ref)) {
+      setDatasetDraft("");
+      return;
+    }
+    if (datasets.length >= MAX_DATASET_SOURCES) {
+      setDatasetIssue(`A run can use up to ${MAX_DATASET_SOURCES} datasets.`);
+      return;
+    }
+    setDatasets([...datasets, ref]);
+    setDatasetDraft("");
+  };
+
   const submit = async () => {
     if (busy) return;
     setError(null);
+    setKeyMissing(false);
     if (!account || !notebookRef) {
-      setError("Connect Kaggle in Profile first.");
+      setError("Connect Kaggle first.");
+      setKeyMissing(true);
       return;
     }
     if (title.trim().length < 5) {
@@ -90,7 +157,7 @@ export default function KaggleRunScreen() {
       setError("The notebook code is longer than Kaggle accepts (200,000 characters).");
       return;
     }
-    const seconds = Math.round(Number(minutes) * 60);
+    const seconds = Math.round(Number(minutes.trim().replace(",", ".")) * 60);
     if (!Number.isFinite(seconds) || seconds < 60) {
       setError("Set a time limit of at least one minute.");
       return;
@@ -100,40 +167,41 @@ export default function KaggleRunScreen() {
     try {
       const credential = await readKaggleCredential();
       if (!credential) {
-        setError("The Kaggle API key is not on this device. Connect again in Profile.");
+        setError("Your Kaggle API key is no longer on this device.");
+        setKeyMissing(true);
         return;
       }
-      const result = await submitKaggleRun(
-        credential,
-        {
-          notebookRef,
-          title: title.trim(),
-          code,
-          language,
-          kernelType: "script",
-          accelerator,
-          internet,
-          sessionTimeoutSeconds: Math.min(32_400, Math.max(60, seconds)),
-          datasetSources: [],
-        },
-        idempotencyKey.current,
-      );
+      const run: KaggleRunConfig = {
+        notebookRef,
+        title: title.trim(),
+        code,
+        language,
+        kernelType: "script",
+        accelerator,
+        internet,
+        sessionTimeoutSeconds: Math.min(32_400, Math.max(60, seconds)),
+        datasetSources: datasets,
+      };
+      const result = await submitKaggleRun(credential, run, idempotencyKey.current);
       idempotencyKey.current = makeIdempotencyKey();
-      saveKaggleJob({
-        jobId: result.jobId,
-        username: result.username,
-        notebookRef: result.notebookRef,
-        notebookUrl: result.notebookUrl,
-        title: result.title,
-        versionLabel: result.versionLabel,
-        versionNumber: result.versionNumber,
-        status: result.status,
-        failureMessage: result.failureMessage,
-        submittedAt: result.submittedAt,
-        completedAt: result.completedAt,
-        sessionId: result.sessionId,
-        lastCheckedAt: Date.now(),
-      });
+      saveKaggleJob(
+        {
+          jobId: result.jobId,
+          username: result.username,
+          notebookRef: result.notebookRef,
+          notebookUrl: result.notebookUrl,
+          title: result.title,
+          versionLabel: result.versionLabel,
+          versionNumber: result.versionNumber,
+          status: result.status,
+          failureMessage: result.failureMessage,
+          submittedAt: result.submittedAt,
+          completedAt: result.completedAt,
+          sessionId: result.sessionId,
+          lastCheckedAt: Date.now(),
+        },
+        run,
+      );
       router.replace(`/kaggle-job?jobId=${encodeURIComponent(result.jobId)}`);
     } catch (issue) {
       setError(describeKaggleFailure(issue));
@@ -144,21 +212,22 @@ export default function KaggleRunScreen() {
 
   return (
     <KeyboardAvoidingView
-      className="flex-1 bg-background"
+      style={{ flex: 1 }}
+      className="bg-background"
       behavior={Platform.OS === "ios" ? "padding" : "height"}
     >
       <View className="flex-1 bg-background">
         <View style={{ paddingTop: insets.top }} className="flex-row items-center gap-2 px-3 pb-3">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Back to Kaggle compute"
+            accessibilityLabel="Back"
             className="min-h-[44px] min-w-[44px] items-center justify-center"
             onPress={() => router.back()}
           >
             <SymbolView {...symbolProps("chevron.left")} size={22} tintColor={colors.foreground} />
           </Pressable>
           <Text accessibilityRole="header" className="flex-1 text-[22px] font-semibold">
-            New notebook run
+            {fromJobId ? "New version" : "New notebook run"}
           </Text>
         </View>
 
@@ -166,6 +235,13 @@ export default function KaggleRunScreen() {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 32 }}
         >
+          {!signedIn ? (
+            <SignInNotice
+              className="mb-5"
+              detail="You’re signed out of EmptyFace. Sign in to submit this run; what you’ve entered here stays as it is."
+            />
+          ) : null}
+
           <Text className="mb-2 text-[15px] font-medium">Title</Text>
           <Input
             accessibilityLabel="Notebook title"
@@ -223,18 +299,12 @@ export default function KaggleRunScreen() {
             </Text>
           ) : null}
 
-          <View className="mt-5 flex-row items-center gap-3 rounded-control bg-card p-4">
-            <View className="flex-1">
-              <Text className="font-medium">Internet access</Text>
-              <Text className="mt-1 text-[13px] leading-5 text-muted-foreground">
-                Kaggle requires phone verification for internet-enabled runs.
-              </Text>
-            </View>
-            <Switch
-              accessibilityLabel="Internet access"
+          <View className="mt-5 rounded-control bg-card p-4">
+            <Toggle
+              label="Internet access"
+              detail="Kaggle requires phone verification for internet-enabled runs."
               value={internet}
-              onValueChange={setInternet}
-              trackColor={{ true: colors.primary, false: colors.secondary }}
+              onChange={setInternet}
             />
           </View>
 
@@ -247,6 +317,58 @@ export default function KaggleRunScreen() {
             placeholder="20"
           />
 
+          <Text className="mb-2 mt-5 text-[15px] font-medium">Datasets (optional)</Text>
+          {datasets.length > 0 ? (
+            <View className="mb-2 rounded-card bg-card">
+              {datasets.map((ref, index) => (
+                <View key={ref}>
+                  {index > 0 ? <View className="ml-4 h-hairline bg-border" /> : null}
+                  <View className="min-h-[48px] flex-row items-center pl-4">
+                    <Text className="flex-1 text-[15px] text-foreground">{ref}</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove dataset ${ref}`}
+                      className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-60"
+                      onPress={() => setDatasets(datasets.filter((item) => item !== ref))}
+                    >
+                      <SymbolView
+                        {...symbolProps("xmark")}
+                        size={16}
+                        tintColor={colors.mutedForeground}
+                      />
+                    </Pressable>
+                  </View>
+                </View>
+              ))}
+            </View>
+          ) : null}
+          <View className="flex-row items-center gap-2">
+            <Input
+              accessibilityLabel="Dataset to attach"
+              className="flex-1"
+              value={datasetDraft}
+              onChangeText={(text) => {
+                setDatasetDraft(text);
+                setDatasetIssue(null);
+              }}
+              placeholder="owner/dataset-name"
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="done"
+              onSubmitEditing={addDataset}
+            />
+            <Button variant="tinted" onPress={addDataset} disabled={!datasetDraft.trim()}>
+              Add
+            </Button>
+          </View>
+          <Text
+            accessibilityRole={datasetIssue ? "alert" : undefined}
+            className={`mt-2 text-[13px] leading-5 ${datasetIssue ? "text-destructive" : "text-muted-foreground"}`}
+          >
+            {datasetIssue ??
+              "Attached datasets appear in the run under /kaggle/input. Paste a dataset’s link or its owner/name."}
+          </Text>
+
           <View className="mb-2 mt-5 flex-row items-center justify-between">
             <Text className="text-[15px] font-medium">Code</Text>
             <View className="flex-row gap-2">
@@ -255,7 +377,7 @@ export default function KaggleRunScreen() {
                   key={option}
                   accessibilityRole="button"
                   accessibilityLabel={`Use the ${option === "python" ? "Python" : "R"} template`}
-                  className={`min-h-[36px] items-center justify-center rounded-control px-3 ${language === option ? "bg-secondary" : "bg-transparent"}`}
+                  className={`min-h-[44px] items-center justify-center rounded-control px-3 active:opacity-70 ${language === option ? "bg-secondary" : "bg-transparent"}`}
                   onPress={() => applyTemplate(option)}
                 >
                   <Text
@@ -282,13 +404,41 @@ export default function KaggleRunScreen() {
             save in Library. Anything you write to the working directory is kept as output.
           </Text>
 
+          {runInProgress ? (
+            <View className="mt-5 rounded-card bg-card p-4">
+              <Text className="font-medium">This notebook is already running</Text>
+              <Text className="mt-1 text-[14px] leading-5 text-muted-foreground">
+                Kaggle runs one version of a notebook at a time. Follow {runInProgress.versionLabel}{" "}
+                until it finishes, or change the notebook name above to start a separate one.
+              </Text>
+              <Button
+                variant="tinted"
+                className="mt-3"
+                onPress={() =>
+                  router.replace(`/kaggle-job?jobId=${encodeURIComponent(runInProgress.jobId)}`)
+                }
+              >
+                Open the run in progress
+              </Button>
+            </View>
+          ) : null}
+
           {error ? (
             <Text accessibilityRole="alert" className="mt-4 text-[14px] leading-5 text-destructive">
               {error}
             </Text>
           ) : null}
+          {keyMissing ? (
+            <Button variant="tinted" className="mt-3" onPress={() => router.navigate("/kaggle")}>
+              Reconnect Kaggle
+            </Button>
+          ) : null}
 
-          <Button className="mt-5" onPress={submit} disabled={busy || !account}>
+          <Button
+            className="mt-5 min-h-[52px]"
+            onPress={submit}
+            disabled={busy || !account || !signedIn || runInProgress !== null}
+          >
             {busy ? "Submitting to Kaggle…" : "Submit run"}
           </Button>
           <Text className="mt-3 text-[13px] leading-5 text-muted-foreground">

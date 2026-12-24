@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { SignInNotice } from "@/components/kaggle/SignInNotice";
 import { StatusPill } from "@/components/kaggle/StatusPill";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -28,7 +29,7 @@ export default function KaggleScreen() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const toast = useToast();
-  const { ready, state, setKaggleAccount } = useEmptyFaceState();
+  const { ready, state, setKaggleAccount, signedIn } = useEmptyFaceState();
   const account = state.kaggle.account;
 
   const [username, setUsername] = useState("");
@@ -120,6 +121,7 @@ export default function KaggleScreen() {
     toast.show({ message: "Kaggle disconnected", symbol: "checkmark.circle" });
   };
 
+  const pastedAccount = parsePastedKaggleToken(token)?.username ?? null;
   const runs = state.kaggle.jobs;
   const activeRuns = runs.filter((job) => isActiveStatus(job.status)).length;
 
@@ -149,6 +151,12 @@ export default function KaggleScreen() {
         >
           {account ? (
             <View className="px-5">
+              {!signedIn ? (
+                <SignInNotice
+                  className="mb-4"
+                  detail="You’re signed out of EmptyFace. Sign in to start runs, check on them and save their files. Your Kaggle key is still on this device."
+                />
+              ) : null}
               <View className="rounded-card bg-card p-4">
                 <View className="flex-row items-center gap-3">
                   <SymbolView
@@ -171,7 +179,11 @@ export default function KaggleScreen() {
                     <Button
                       variant="tinted"
                       className="mt-3"
-                      onPress={() => setKaggleAccount(null)}
+                      onPress={() => {
+                        // The account name is already known, so only the key has to be pasted again.
+                        setUsername(account.username);
+                        setKaggleAccount(null);
+                      }}
                       disabled={busy}
                     >
                       Connect again
@@ -181,9 +193,9 @@ export default function KaggleScreen() {
               </View>
 
               <Button
-                className="mt-4"
+                className="mt-4 min-h-[52px]"
                 onPress={() => router.push("/kaggle-run")}
-                disabled={busy || keyOnDevice === false}
+                disabled={busy || keyOnDevice === false || !signedIn}
               >
                 New notebook run
               </Button>
@@ -275,6 +287,20 @@ export default function KaggleScreen() {
                 )}
               </View>
             </View>
+          ) : !signedIn ? (
+            <View className="px-5">
+              <Text className="text-[22px] font-semibold">
+                Run notebooks on your own Kaggle account
+              </Text>
+              <Text className="mt-2 text-[15px] leading-5 text-muted-foreground">
+                Start a notebook from your phone, follow it while Kaggle runs it, and keep the files
+                it produces in Library.
+              </Text>
+              <SignInNotice
+                className="mt-5"
+                detail="EmptyFace passes your requests to Kaggle through your account, so sign in first. You’ll come straight back here to connect Kaggle."
+              />
+            </View>
           ) : (
             <View className="px-5">
               <Text className="text-[22px] font-semibold">
@@ -331,6 +357,19 @@ export default function KaggleScreen() {
                 returnKeyType="done"
               />
 
+              {pastedAccount ? (
+                <View className="mt-3 flex-row items-center gap-2">
+                  <SymbolView
+                    {...symbolProps("checkmark.circle.fill", { android: "check_circle" })}
+                    size={18}
+                    tintColor={colors.primary}
+                  />
+                  <Text className="flex-1 text-[14px] leading-5 text-foreground">
+                    Found the key for {pastedAccount} in what you pasted.
+                  </Text>
+                </View>
+              ) : null}
+
               <Text className="mt-3 text-[13px] leading-5 text-muted-foreground">
                 {Platform.OS === "web"
                   ? "In this browser preview the key is kept in memory and is cleared when the page reloads."
@@ -346,7 +385,7 @@ export default function KaggleScreen() {
                 </Text>
               ) : null}
 
-              <Button className="mt-5" onPress={connect} disabled={!ready || busy}>
+              <Button className="mt-5 min-h-[52px]" onPress={connect} disabled={!ready || busy}>
                 {busy ? "Checking with Kaggle…" : "Verify & connect"}
               </Button>
             </View>
