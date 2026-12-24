@@ -1,0 +1,332 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  cancelKernelSession,
+  fetchKernelLog,
+  getKernelSessionStatus,
+  KaggleFailure,
+  listKernelSessionOutput,
+  submitKernelVersion,
+  verifyKaggleCredentials,
+  type KaggleSubmitSpec,
+} from "./kaggle-client.server";
+
+const CREDENTIAL = { username: "revanth", key: "abcdef1234567890abcdef" };
+const NOTEBOOK = { owner: "revanth", slug: "my-notebook" };
+
+interface RecordedCall {
+  url: string;
+  method: string;
+  headers: Headers;
+  body: unknown;
+}
+
+let calls: RecordedCall[] = [];
+let respond: (url: string, call: RecordedCall) => Response;
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function spec(overrides: Partial<KaggleSubmitSpec> = {}): KaggleSubmitSpec {
+  return {
+    notebook: NOTEBOOK,
+    title: "My EmptyFace run",
+    code: "print('hello')",
+    language: "python",
+    kernelType: "script",
+    accelerator: "cpu",
+    internet: true,
+    sessionTimeoutSeconds: 1200,
+    datasetSources: [],
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  calls = [];
+  respond = () => json({});
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = String(input);
+      const call: RecordedCall = {
+        url,
+        method: init.method ?? "GET",
+        headers: new Headers(init.headers),
+        body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+      };
+      calls.push(call);
+      return respond(url, call);
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  delete process.env["KAGGLE_API_BASE_URL"];
+});
+
+describe("verifying a pasted key", () => {
+  it("asks Kaggle for the account's own notebooks with basic auth", async () => {
+    respond = () => json({ kernels: [{ ref: "revanth/my-notebook" }] });
+    const account = await verifyKaggleCredentials(CREDENTIAL);
+
+    expect(account).toEqual({ username: "revanth", hasNotebooks: true });
+    expect(calls[0]?.url).toBe(
+      "https://www.kaggle.com/api/v1/kernels/list?user=revanth&pageSize=1&page=1",
+    );
+    expect(calls[0]?.method).toBe("GET");
+    expect(calls[0]?.headers.get("Authorization")).toBe(
+      `Basic ${btoa("revanth:abcdef1234567890abcdef")}`,
+    );
+  });
+
+  it("uses a bearer token when the key is one of Kaggle's access tokens", async () => {
+    respond = () => json({ kernels: [] });
+    await verifyKaggleCredentials({ username: "revanth", key: "KGAT_abcdef1234567890" });
+
+    expect(calls[0]?.headers.get("Authorization")).toBe("Bearer KGAT_abcdef1234567890");
+  });
+
+  it("fails on a refused key without repeating the key anywhere", async () => {
+    respond = () => json({ code: 401, message: "Unauthorized" }, 401);
+
+    const failure = await verifyKaggleCredentials(CREDENTIAL).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(KaggleFailure);
+    expect((failure as KaggleFailure).kind).toBe("credentials");
+    expect((failure as KaggleFailure).message).not.toContain(CREDENTIAL.key);
+  });
+
+  it("fails when Kaggle answers with something that is not the kernel listing", async () => {
+    respond = () => new Response("<html>sign in</html>", { status: 200 });
+
+    await expect(verifyKaggleCredentials(CREDENTIAL)).rejects.toMatchObject({
+      kind: "credentials",
+    });
+  });
+
+  it("reports a rate limit as its own failure", async () => {
+    respond = () => json({ code: 429, message: "slow down" }, 429);
+
+    await expect(verifyKaggleCredentials(CREDENTIAL)).rejects.toMatchObject({
+      kind: "rateLimited",
+    });
+  });
+
+  it("reports an unreachable Kaggle as a network failure", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("fetch failed");
+      }),
+    );
+
+    await expect(verifyKaggleCredentials(CREDENTIAL)).rejects.toMatchObject({ kind: "network" });
+  });
+});
+
+describe("submitting a version", () => {
+  it("posts the documented push body and reads the version back", async () => {
+    respond = () =>
+      json({
+        ref: "revanth/my-notebook",
+        url: "https://www.kaggle.com/code/revanth/my-notebook",
+        versionNumber: 4,
+      });
+    const result = await submitKernelVersion(CREDENTIAL, spec({ accelerator: "gpu" }));
+
+    expect(result).toEqual({
+      ref: "revanth/my-notebook",
+      versionNumber: 4,
+      url: "https://www.kaggle.com/code/revanth/my-notebook",
+    });
+    expect(calls[0]?.url).toBe("https://www.kaggle.com/api/v1/kernels/push");
+    expect(calls[0]?.method).toBe("POST");
+    expect(calls[0]?.body).toMatchObject({
+      slug: "revanth/my-notebook",
+      newTitle: "My EmptyFace run",
+      text: "print('hello')",
+      language: "python",
+      kernelType: "script",
+      isPrivate: true,
+      enableGpu: true,
+      enableTpu: false,
+      enableInternet: true,
+      sessionTimeoutSeconds: 1200,
+      datasetDataSources: [],
+      machineShape: "NvidiaTeslaT4",
+    });
+  });
+
+  it("leaves the machine shape off a CPU run", async () => {
+    respond = () => json({ versionNumber: 1 });
+    await submitKernelVersion(CREDENTIAL, spec());
+
+    expect(calls[0]?.body).not.toHaveProperty("machineShape");
+    expect(calls[0]?.body).toMatchObject({ enableGpu: false, enableTpu: false });
+  });
+
+  it("surfaces a rejection Kaggle reports inside a 200", async () => {
+    respond = () => json({ error: "Your notebook title is too short" });
+
+    await expect(submitKernelVersion(CREDENTIAL, spec())).rejects.toMatchObject({
+      kind: "rejected",
+      message: expect.stringContaining("title is too short"),
+    });
+  });
+
+  it("names the invalid sources Kaggle refused", async () => {
+    respond = () => json({ versionNumber: 2, invalidDatasetSources: ["someone/not-a-dataset"] });
+
+    await expect(submitKernelVersion(CREDENTIAL, spec())).rejects.toMatchObject({
+      kind: "rejected",
+      message: expect.stringContaining("someone/not-a-dataset"),
+    });
+  });
+
+  it("falls back to the RPC push only when the REST path is not served", async () => {
+    respond = (url) =>
+      url.includes("/v1/kernels/push")
+        ? new Response("", { status: 405 })
+        : json({ versionNumber: 2 });
+    const result = await submitKernelVersion(CREDENTIAL, spec());
+
+    expect(result.versionNumber).toBe(2);
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://www.kaggle.com/api/v1/kernels/push",
+      "https://www.kaggle.com/api/v1/kernels.KernelsApiService/SaveKernel",
+    ]);
+  });
+});
+
+describe("reading a run's state", () => {
+  it("pins the status call to the submitted version", async () => {
+    respond = () => json({ status: "RUNNING", failureMessage: "" });
+    const snapshot = await getKernelSessionStatus(CREDENTIAL, NOTEBOOK, "v4");
+
+    expect(snapshot).toEqual({ status: "running", failureMessage: null, sessionId: null });
+    expect(calls[0]?.url).toBe(
+      "https://www.kaggle.com/api/v1/kernels.KernelsApiService/GetKernelSessionStatus",
+    );
+    expect(calls[0]?.body).toEqual({
+      userName: "revanth",
+      kernelSlug: "my-notebook",
+      versionLabel: "v4",
+    });
+  });
+
+  it("keeps a session id when Kaggle includes one", async () => {
+    respond = () => json({ status: "QUEUED", kernelSessionId: 987654 });
+    await expect(getKernelSessionStatus(CREDENTIAL, NOTEBOOK, "v4")).resolves.toMatchObject({
+      sessionId: 987654,
+    });
+  });
+
+  it("reports a notebook Kaggle does not have", async () => {
+    respond = () => json({ code: 404, message: "NotFound" }, 404);
+
+    await expect(getKernelSessionStatus(CREDENTIAL, NOTEBOOK, "v4")).rejects.toMatchObject({
+      kind: "notFound",
+    });
+  });
+
+  it("uses the documented REST status when the RPC path is not served", async () => {
+    respond = (url) =>
+      url.includes("KernelsApiService")
+        ? new Response("", { status: 404 })
+        : json({ status: "COMPLETE" });
+
+    await expect(getKernelSessionStatus(CREDENTIAL, NOTEBOOK, "v4")).resolves.toMatchObject({
+      status: "complete",
+    });
+    expect(calls[1]?.url).toBe(
+      "https://www.kaggle.com/api/v1/kernels/status?userName=revanth&kernelSlug=my-notebook",
+    );
+  });
+});
+
+describe("reading output", () => {
+  it("collects every page of files and the stored log", async () => {
+    respond = (url, call) => {
+      const body = call.body as { pageToken?: string } | undefined;
+      return body?.pageToken
+        ? json({ files: [{ url: "https://storage/b.csv", fileName: "b.csv" }] })
+        : json({
+            files: [{ url: "https://storage/a.csv", fileName: "a.csv" }],
+            log: "line one",
+            nextPageToken: "page-2",
+          });
+    };
+
+    const listing = await listKernelSessionOutput(CREDENTIAL, NOTEBOOK, "v4");
+
+    expect(listing.files).toEqual([
+      { name: "a.csv", url: "https://storage/a.csv" },
+      { name: "b.csv", url: "https://storage/b.csv" },
+    ]);
+    expect(listing.log).toBe("line one");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.body).toMatchObject({ pageToken: "page-2", versionLabel: "v4" });
+  });
+});
+
+describe("reading the log", () => {
+  it("reads the live event stream until Kaggle ends it", async () => {
+    respond = () =>
+      new Response(
+        [
+          'data: {"stream_name":"stdout","time":"t1","data":"importing pandas"}',
+          'data: {"stream_name":"stdout","time":"t2","data":"done"}',
+          "data: END_OF_LOG",
+          'data: {"stream_name":"stdout","time":"t3","data":"after the end"}',
+        ].join("\n"),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      );
+
+    const log = await fetchKernelLog(CREDENTIAL, NOTEBOOK, "v4");
+
+    expect(log).toBe("importing pandas\ndone");
+    expect(calls[0]?.url).toBe(
+      "https://www.kaggle.com/api/v1/kernels/logs/stream/revanth/my-notebook?versionLabel=v4",
+    );
+    expect(calls[0]?.headers.get("Accept")).toContain("text/event-stream");
+  });
+
+  it("reads the stored log of a finished session", async () => {
+    respond = () =>
+      new Response(JSON.stringify([{ stream_name: "stdout", time: "t1", data: "finished" }]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+
+    await expect(fetchKernelLog(CREDENTIAL, NOTEBOOK, "v4")).resolves.toBe("finished");
+  });
+});
+
+describe("stopping a session", () => {
+  it("reads Kaggle's refusal instead of claiming success", async () => {
+    respond = () => json({ errorMessage: "session already finished" });
+
+    await expect(cancelKernelSession(CREDENTIAL, 42)).resolves.toEqual({
+      cancelled: false,
+      message: "Kaggle did not stop the run: session already finished",
+    });
+    expect(calls[0]?.url).toBe(
+      "https://www.kaggle.com/api/v1/kernels.KernelsApiService/CancelKernelSession",
+    );
+    expect(calls[0]?.body).toEqual({ kernelSessionId: 42 });
+  });
+
+  it("reports an accepted stop request", async () => {
+    respond = () => json({});
+
+    await expect(cancelKernelSession(CREDENTIAL, 42)).resolves.toEqual({
+      cancelled: true,
+      message: "Kaggle accepted the stop request.",
+    });
+  });
+});
