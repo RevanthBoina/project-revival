@@ -7,6 +7,7 @@ import {
   getKernelSessionStatus,
   KaggleFailure,
   listKernelSessionOutput,
+  listNotebookRefs,
   submitKernelVersion,
   verifyKaggleCredentials,
   type KaggleSubmitSpec,
@@ -335,6 +336,16 @@ describe("reading a run's state", () => {
     });
   });
 
+  it("reports Kaggle's own IAM refusal as a permission failure, quoting it", async () => {
+    // What Kaggle really answers for a kernel it will not read: not a bare 403, but a named permission.
+    respond = () => json({ code: 403, message: "Permission 'kernels.get' was denied" }, 403);
+
+    await expect(getKernelSessionStatus(CREDENTIAL, NOTEBOOK, "v4")).rejects.toMatchObject({
+      kind: "permission",
+      message: expect.stringContaining("kernels.get"),
+    });
+  });
+
   it("reads a run with no version asked for from one call", async () => {
     respond = () => json({ status: "COMPLETE" });
 
@@ -342,6 +353,27 @@ describe("reading a run's state", () => {
       status: "complete",
     });
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe("listing the account's notebooks", () => {
+  it("answers with owner/slug refs from either shape Kaggle uses", async () => {
+    respond = () =>
+      json([{ ref: "revanth/my-notebook" }, { author: "revanth", slug: "other-notebook" }]);
+
+    await expect(listNotebookRefs(CREDENTIAL)).resolves.toEqual([
+      "revanth/my-notebook",
+      "revanth/other-notebook",
+    ]);
+    expect(calls[0]?.url).toBe(
+      "https://www.kaggle.com/api/v1/kernels/list?user=revanth&page_size=100&page=1",
+    );
+  });
+
+  it("answers null for a page it cannot read", async () => {
+    respond = () => new Response("<html>forbidden</html>", { status: 403 });
+
+    await expect(listNotebookRefs(CREDENTIAL)).rejects.toMatchObject({ kind: "forbidden" });
   });
 });
 

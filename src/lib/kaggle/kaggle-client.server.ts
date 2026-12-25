@@ -34,6 +34,8 @@ export type KaggleFailureKind =
   | "credentials"
   /** The account may not touch this notebook. */
   | "forbidden"
+  /** Kaggle answered with an IAM refusal, e.g. "Permission 'kernels.get' was denied". */
+  | "permission"
   | "notFound"
   /** The RPC path is not served here; the documented REST path may be. */
   | "missingEndpoint"
@@ -158,6 +160,15 @@ async function failureOf(
     );
   }
   if (status === 403) {
+    // Kaggle's own IAM refusal ("Permission 'kernels.get' was denied") is a different problem from a notebook
+    // this account does not own, and it is worth asking the caller to tell the two apart.
+    if (detail && isPermissionRefusal(detail)) {
+      return new KaggleFailure(
+        "permission",
+        status,
+        `Kaggle refused access while ${request.action}: ${detail}`,
+      );
+    }
     return new KaggleFailure(
       "forbidden",
       status,
@@ -302,6 +313,13 @@ function envelopeFailure(
 ): KaggleFailure {
   const code = typeof record["code"] === "number" ? record["code"] : 0;
   const detail = errorDetail(record, credentials.key);
+  if (detail && (code === 401 || code === 403) && isPermissionRefusal(detail)) {
+    return new KaggleFailure(
+      "permission",
+      code,
+      `Kaggle refused access while checking this API key: ${detail}`,
+    );
+  }
   if (code === 401 || code === 403) {
     return new KaggleFailure(
       "credentials",
@@ -368,6 +386,41 @@ export async function verifyKaggleCredentials(
     405,
     "Kaggle does not serve checking this API key here.",
   );
+}
+
+/** Kaggle's IAM refusal names the permission it wanted, which is about the key, not about the notebook. */
+function isPermissionRefusal(detail: string): boolean {
+  return /permission\s+'?[a-z.]+'?\s+was denied|was denied/i.test(detail);
+}
+
+/**
+ * The notebooks Kaggle lists for this account, as `owner/slug` refs. The documented list call is the surface a key
+ * that can push also uses, so it is the one place to check whether a notebook still exists under the account.
+ * Answers null when Kaggle's page cannot be read.
+ */
+export async function listNotebookRefs(credentials: KaggleCredentials): Promise<string[] | null> {
+  const username = credentials.username.trim();
+  const body = await requestJson(credentials, {
+    method: "GET",
+    path: `/v1/kernels/list?user=${encodeURIComponent(username)}&page_size=100&page=1`,
+    action: "listing the account's notebooks",
+  });
+  const items = Array.isArray(body) ? body : asRecord(body)?.["kernels"];
+  if (!Array.isArray(items)) return null;
+  const refs: string[] = [];
+  for (const item of items) {
+    const kernel = asRecord(item);
+    if (!kernel) continue;
+    const ref = typeof kernel["ref"] === "string" ? kernel["ref"].toLowerCase() : "";
+    if (ref.includes("/")) {
+      refs.push(ref);
+      continue;
+    }
+    const author = typeof kernel["author"] === "string" ? kernel["author"].toLowerCase() : "";
+    const slug = typeof kernel["slug"] === "string" ? kernel["slug"].toLowerCase() : "";
+    if (author && slug) refs.push(`${author}/${slug}`);
+  }
+  return refs;
 }
 
 /**
