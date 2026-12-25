@@ -23,6 +23,8 @@ export default function LibraryScreen() {
   const { ready, state, removeKaggleArtifact } = useEmptyFaceState();
   const [issue, setIssue] = useState<string | null>(null);
 
+  const kaggleAccount = state.kaggle.account;
+
   const artifacts = useMemo(
     () => [...state.kaggle.artifacts].sort((a, b) => b.savedAt - a.savedAt),
     [state.kaggle.artifacts],
@@ -78,15 +80,31 @@ export default function LibraryScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      <View style={{ paddingTop: insets.top }} className="px-5 pb-3">
-        <Text accessibilityRole="header" className="text-[28px] font-semibold tracking-tight">
-          Library
-        </Text>
-        {artifacts.length > 0 ? (
-          <Text className="mt-1 text-sm text-muted-foreground">
-            {artifacts.length === 1 ? "1 saved file" : `${artifacts.length} saved files`} from
-            Kaggle runs
+      <View
+        style={{ paddingTop: insets.top }}
+        className="flex-row items-center justify-between px-5 pb-3"
+      >
+        <View className="flex-1">
+          <Text accessibilityRole="header" className="text-[28px] font-semibold tracking-tight">
+            Library
           </Text>
+          {artifacts.length > 0 ? (
+            <Text className="mt-1 text-sm text-muted-foreground">
+              {artifacts.length === 1 ? "1 saved file" : `${artifacts.length} saved files`} from
+              Kaggle runs
+            </Text>
+          ) : null}
+        </View>
+        {kaggleAccount ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Create a Kaggle notebook"
+            className="min-h-[44px] flex-row items-center gap-1 pl-3 active:opacity-65"
+            onPress={() => router.push("/kaggle-run")}
+          >
+            <SymbolView {...symbolProps("plus.circle.fill")} size={18} tintColor={colors.primary} />
+            <Text className="text-[15px] font-semibold text-primary">New</Text>
+          </Pressable>
         ) : null}
       </View>
 
@@ -101,7 +119,14 @@ export default function LibraryScreen() {
           title="Nothing saved yet"
           systemImage="photo"
           description="Output files you save from a Kaggle run are kept here, on this device."
-          action={{ label: "Open Kaggle compute", onPress: () => router.push("/kaggle") }}
+          action={
+            kaggleAccount
+              ? {
+                  label: "Create a Kaggle notebook",
+                  onPress: () => router.push("/kaggle-run"),
+                }
+              : { label: "Open Kaggle compute", onPress: () => router.push("/kaggle") }
+          }
         />
       ) : (
         <FlatList

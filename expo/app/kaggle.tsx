@@ -199,6 +199,18 @@ export default function KaggleScreen() {
               >
                 New notebook run
               </Button>
+              <Button
+                variant="tinted"
+                className="mt-2 min-h-[48px]"
+                onPress={() => router.push("/")}
+                disabled={busy}
+              >
+                Ask EmptyFace in Chat
+              </Button>
+              <Text className="mt-2 px-1 text-[13px] leading-5 text-muted-foreground">
+                In Chat, the assistant can write the notebook, start it, follow its log and save its
+                output files for you.
+              </Text>
 
               <View className="mt-6">
                 <Text className="pb-2 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -206,8 +218,9 @@ export default function KaggleScreen() {
                 </Text>
                 {runs.length === 0 ? (
                   <Text className="py-4 text-sm leading-5 text-muted-foreground">
-                    No runs yet. A run pushes a notebook version to Kaggle, waits for it to execute,
-                    and keeps its logs and output files here.
+                    No runs yet. Start one here, or ask the assistant in Chat: a run pushes a
+                    notebook version to Kaggle, waits for it to execute, and keeps its logs and
+                    output files here.
                   </Text>
                 ) : (
                   <View className="rounded-card bg-card">
