@@ -59,9 +59,9 @@ afterEach(() => {
 describe("submitting a run", () => {
   it("queues one version and describes the run it created", async () => {
     respond = (url) =>
-      url.includes("GetKernelSessionStatus")
-        ? json({ code: 404, message: "NotFound" }, 404)
-        : json({ ref: "revanth/my-notebook", versionNumber: 3, url: "" });
+      url.endsWith("/kernels/push")
+        ? json({ ref: "revanth/my-notebook", versionNumber: 3, url: "" })
+        : json({ code: 404, message: "NotFound" }, 404);
 
     const { job, duplicate } = await submitRun({
       userId: "user-1",
@@ -82,9 +82,41 @@ describe("submitting a run", () => {
       notebookUrl: "https://www.kaggle.com/code/revanth/my-notebook",
     });
     expect(calls.map((call) => call.url)).toEqual([
-      "https://www.kaggle.com/api/v1/kernels.KernelsApiService/GetKernelSessionStatus",
+      "https://www.kaggle.com/api/v1/kernels/status?userName=revanth&kernelSlug=my-notebook",
       "https://www.kaggle.com/api/v1/kernels/push",
     ]);
+  });
+
+  it("still queues the run when Kaggle refuses to report the notebook's state", async () => {
+    // A refusal while reading the current state is not a reason to lose the submission.
+    respond = (url) =>
+      url.endsWith("/kernels/push")
+        ? json({ ref: "revanth/my-notebook", versionNumber: 2 })
+        : new Response("", { status: 403 });
+
+    const { job } = await submitRun({
+      userId: "user-1",
+      credential: CREDENTIAL,
+      idempotencyKey: "attempt-refused",
+      spec: spec(),
+    });
+
+    expect(job.jobId).toBe("revanth/my-notebook#v2");
+    expect(calls.filter((call) => call.url.endsWith("/kernels/push"))).toHaveLength(1);
+  });
+
+  it("does not push anything when the key itself is refused", async () => {
+    respond = () => json({ code: 401, message: "Unauthorized" }, 401);
+
+    await expect(
+      submitRun({
+        userId: "user-1",
+        credential: CREDENTIAL,
+        idempotencyKey: "attempt-badkey",
+        spec: spec(),
+      }),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(calls.filter((call) => call.url.endsWith("/kernels/push"))).toHaveLength(0);
   });
 
   it("answers a retry with the run it already queued, without pushing again", async () => {

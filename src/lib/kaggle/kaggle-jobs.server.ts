@@ -13,6 +13,7 @@ import {
   submitKernelVersion,
   type KaggleCredentials,
   type KaggleSubmitResult,
+  type KaggleStatusSnapshot,
   type KaggleSubmitSpec,
 } from "./kaggle-client.server";
 import {
@@ -157,21 +158,21 @@ export async function submitRun(
     request.credential,
   );
 
-  // A retry whose answer was lost would otherwise queue a second version behind the first.
+  // A retry whose answer was lost would otherwise queue a second version behind the first. Reading the current
+  // state is a courtesy though, not a gate: a surface that refuses to answer must not stop a push Kaggle would
+  // accept. Only a run that is definitely still in flight stops it, and a key Kaggle rejects still fails here.
+  let latest: KaggleStatusSnapshot | null = null;
   try {
-    const latest = await getKernelSessionStatus(request.credential, notebook);
-    if (isActiveStatus(latest.status)) {
-      throw apiError(
-        409,
-        `This notebook already has a ${latest.status === "queued" ? "queued" : "running"} run. Wait for it to finish, then submit again.`,
-      );
-    }
+    latest = await getKernelSessionStatus(request.credential, notebook);
   } catch (error) {
-    if (error instanceof KaggleFailure && error.kind === "notFound") {
-      // No run and no notebook yet: the push below creates both.
-    } else {
-      throw kaggleApiError(error);
-    }
+    if (error instanceof KaggleFailure && error.kind === "credentials") throw kaggleApiError(error);
+    latest = null;
+  }
+  if (latest && isActiveStatus(latest.status)) {
+    throw apiError(
+      409,
+      `This notebook already has a ${latest.status === "queued" ? "queued" : "running"} run. Wait for it to finish, then submit again.`,
+    );
   }
 
   let pushed: KaggleSubmitResult;

@@ -22,6 +22,7 @@ const REQUEST_TIMEOUT_MS = 20_000;
 const LOG_STREAM_TIMEOUT_MS = 15_000;
 const MAX_LOG_CHARACTERS = 200_000;
 const MAX_OUTPUT_PAGES = 5;
+const USER_AGENT = "EmptyFace/1.0 (Kaggle notebook client)";
 
 export interface KaggleCredentials {
   username: string;
@@ -102,6 +103,7 @@ async function send(credentials: KaggleCredentials, request: KaggleRequest): Pro
   const headers = new Headers({
     Authorization: authorizationHeader(credentials),
     Accept: request.accept ?? "application/json",
+    "User-Agent": USER_AGENT,
   });
   if (request.body !== undefined) headers.set("Content-Type", "application/json");
   const controller = new AbortController();
@@ -161,7 +163,7 @@ async function failureOf(
       status,
       detail
         ? `Kaggle refused access while ${request.action}: ${detail}`
-        : `Kaggle refused access while ${request.action}. Use a notebook this account owns.`,
+        : `Kaggle refused access while ${request.action}. Reconnect your Kaggle key if that notebook is yours, or use one this account owns.`,
     );
   }
   if (status === 405 || (status === 404 && !isKaggleErrorEnvelope(body))) {
@@ -208,7 +210,18 @@ async function requestJson(
   return readJson(response);
 }
 
-/** Runs the first call; falls back to the second only when the first endpoint is not served at all. */
+/**
+ * A surface that will not serve this request at all: not there, not for this key, or gone. Kaggle's internal
+ * service surface (`KernelsApiService`) answers an API key like that, where the documented REST paths do not.
+ */
+function isSurfaceRefusal(error: unknown): error is KaggleFailure {
+  return (
+    error instanceof KaggleFailure &&
+    (error.kind === "missingEndpoint" || error.kind === "forbidden" || error.kind === "notFound")
+  );
+}
+
+/** Runs the first call; falls back to the second when the first surface refuses to serve the request. */
 async function withRestFallback<T>(
   primary: () => Promise<T>,
   fallback: () => Promise<T>,
@@ -216,7 +229,7 @@ async function withRestFallback<T>(
   try {
     return await primary();
   } catch (error) {
-    if (error instanceof KaggleFailure && error.kind === "missingEndpoint") return fallback();
+    if (isSurfaceRefusal(error)) return fallback();
     throw error;
   }
 }
@@ -234,6 +247,25 @@ function sessionIdOf(record: Record<string, unknown> | null): number | null {
     if (typeof value === "number" && Number.isFinite(value) && value > 0) return Math.trunc(value);
   }
   return null;
+}
+
+/** The version an answer is about, when it says so: the documented calls report the newest one. */
+function versionNumberIn(record: Record<string, unknown> | null): number | null {
+  if (!record) return null;
+  const direct = record["versionNumber"] ?? record["currentVersionNumber"];
+  if (typeof direct === "number" && Number.isFinite(direct) && direct > 0)
+    return Math.trunc(direct);
+  const label = record["versionLabel"];
+  if (typeof label === "string") {
+    const match = /^v?([1-9][0-9]{0,6})$/.exec(label.trim());
+    if (match) return Number(match[1]);
+  }
+  return null;
+}
+
+function labelVersion(versionLabel: string | undefined): number | null {
+  const match = versionLabel ? /^v([1-9][0-9]{0,6})$/.exec(versionLabel.trim()) : null;
+  return match ? Number(match[1]) : null;
 }
 
 function statusOf(record: Record<string, unknown> | null): KaggleStatusSnapshot {
@@ -338,32 +370,60 @@ export async function verifyKaggleCredentials(
   );
 }
 
-/** Status of one submitted version. Version-pinned, so a newer run of the same notebook cannot be confused with it. */
+/**
+ * Status of one submitted version.
+ *
+ * The documented status call reports the notebook's newest version, so it is asked first: it is the surface an
+ * API key is meant to use, and polling it costs one request. When its answer is about a later version than the
+ * one being followed, the service call takes a version label and is asked for the exact run; if Kaggle will not
+ * report an old version at all, that is said plainly instead of showing another run's state as this one's.
+ */
 export async function getKernelSessionStatus(
   credentials: KaggleCredentials,
   notebook: { owner: string; slug: string },
   versionLabel?: string,
 ): Promise<KaggleStatusSnapshot> {
-  const body = await withRestFallback(
-    () =>
-      requestJson(credentials, {
-        method: "POST",
-        path: "/v1/kernels.KernelsApiService/GetKernelSessionStatus",
-        body: {
-          userName: notebook.owner,
-          kernelSlug: notebook.slug,
-          ...(versionLabel ? { versionLabel } : {}),
-        },
-        action: "checking the run's status",
-      }),
-    () =>
-      requestJson(credentials, {
-        method: "GET",
-        path: `/v1/kernels/status?userName=${encodeURIComponent(notebook.owner)}&kernelSlug=${encodeURIComponent(notebook.slug)}`,
-        action: "checking the run's status",
-      }),
-  );
-  return statusOf(asRecord(body));
+  const action = "checking the run's status";
+  const pinned = labelVersion(versionLabel);
+  let newest: Record<string, unknown> | null = null;
+  try {
+    const body = await requestJson(credentials, {
+      method: "GET",
+      path: `/v1/kernels/status?userName=${encodeURIComponent(notebook.owner)}&kernelSlug=${encodeURIComponent(notebook.slug)}`,
+      action,
+    });
+    newest = asRecord(body);
+  } catch (error) {
+    // "No such notebook" is Kaggle having answered, not the surface refusing; only the second case asks again.
+    if (error instanceof KaggleFailure && error.kind === "notFound") throw error;
+    if (!isSurfaceRefusal(error)) throw error;
+  }
+  const reported = versionNumberIn(newest);
+  const newestIsOurs = pinned === null || reported === null || reported === pinned;
+  if (newest && newestIsOurs) return statusOf(newest);
+
+  try {
+    const body = await requestJson(credentials, {
+      method: "POST",
+      path: "/v1/kernels.KernelsApiService/GetKernelSessionStatus",
+      body: {
+        userName: notebook.owner,
+        kernelSlug: notebook.slug,
+        ...(versionLabel ? { versionLabel } : {}),
+      },
+      action,
+    });
+    return statusOf(asRecord(body));
+  } catch (error) {
+    if (newest) {
+      throw new KaggleFailure(
+        "forbidden",
+        409,
+        `Kaggle reports only the newest version of a notebook by API, and ${versionLabel} is no longer the newest. Open the notebook to see that run.`,
+      );
+    }
+    throw error;
+  }
 }
 
 /** The notebook's current version number; the push response normally carries it, this covers a terse answer. */
