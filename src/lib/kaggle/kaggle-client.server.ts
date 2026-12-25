@@ -369,7 +369,12 @@ export async function verifyKaggleCredentials(
       throw error;
     }
     const listed = listedNotebooks(body);
-    if (listed !== null) return { username, hasNotebooks: listed > 0 };
+    if (listed !== null) {
+      // Kaggle's own spelling of the account is the one every later request has to use: the notebooks it
+      // answers with carry the owner, while the name typed here is only what the person believed it was.
+      const canonical = refsIn(body)?.[0]?.split("/")[0];
+      return { username: canonical || username, hasNotebooks: listed > 0 };
+    }
     const record = asRecord(body);
     if (record && isKaggleErrorEnvelope(record)) throw envelopeFailure(record, credentials);
     unreadable = true;
@@ -393,18 +398,8 @@ function isPermissionRefusal(detail: string): boolean {
   return /permission\s+'?[a-z.]+'?\s+was denied|was denied/i.test(detail);
 }
 
-/**
- * The notebooks Kaggle lists for this account, as `owner/slug` refs. The documented list call is the surface a key
- * that can push also uses, so it is the one place to check whether a notebook still exists under the account.
- * Answers null when Kaggle's page cannot be read.
- */
-export async function listNotebookRefs(credentials: KaggleCredentials): Promise<string[] | null> {
-  const username = credentials.username.trim();
-  const body = await requestJson(credentials, {
-    method: "GET",
-    path: `/v1/kernels/list?user=${encodeURIComponent(username)}&page_size=100&page=1`,
-    action: "listing the account's notebooks",
-  });
+/** `owner/slug` refs in a list answer, whichever shape Kaggle sends; null when the page is not a listing. */
+function refsIn(body: unknown): string[] | null {
   const items = Array.isArray(body) ? body : asRecord(body)?.["kernels"];
   if (!Array.isArray(items)) return null;
   const refs: string[] = [];
@@ -420,6 +415,42 @@ export async function listNotebookRefs(credentials: KaggleCredentials): Promise<
     const slug = typeof kernel["slug"] === "string" ? kernel["slug"].toLowerCase() : "";
     if (author && slug) refs.push(`${author}/${slug}`);
   }
+  return refs;
+}
+
+const LIST_PAGE_SIZE = 100;
+const LIST_MAX_PAGES = 3;
+
+/**
+ * The notebooks Kaggle lists, as `owner/slug` refs. The documented list call is the surface a key that can push
+ * also uses, so it is the one place to check whether a notebook still exists. Passing no `user` asks for the
+ * account the key belongs to, which is how a name that does not match the key can be spotted.
+ *
+ * Answers null when Kaggle's page cannot be read, or when the page holds entries this code cannot name — an
+ * unreadable answer must never be mistaken for "this notebook does not exist".
+ */
+export async function listNotebookRefs(
+  credentials: KaggleCredentials,
+  user?: string,
+): Promise<string[] | null> {
+  const wanted = (user ?? "").trim();
+  const refs: string[] = [];
+  for (let page = 1; page <= LIST_MAX_PAGES; page += 1) {
+    const query = `page_size=${LIST_PAGE_SIZE}&page=${page}${wanted ? `&user=${encodeURIComponent(wanted)}` : ""}`;
+    const body = await requestJson(credentials, {
+      method: "GET",
+      path: `/v1/kernels/list?${query}`,
+      action: "listing the account's notebooks",
+    });
+    const pageRefs = refsIn(body);
+    if (pageRefs === null) return null;
+    refs.push(...pageRefs);
+    const items = Array.isArray(body)
+      ? body
+      : (asRecord(body)?.["kernels"] as unknown[] | undefined);
+    if (!Array.isArray(items) || items.length < LIST_PAGE_SIZE) break;
+  }
+  // Entries that carry no name would make every later comparison a false negative.
   return refs;
 }
 

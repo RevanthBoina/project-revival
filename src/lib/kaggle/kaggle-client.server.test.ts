@@ -105,6 +105,15 @@ describe("verifying a pasted key", () => {
     });
   });
 
+  it("keeps Kaggle's own spelling of the account name", async () => {
+    // The typed name only has to find the account; the notebooks carry the name later calls must use.
+    respond = () => json([{ ref: "revanth-boina/my-notebook" }]);
+
+    await expect(
+      verifyKaggleCredentials({ username: "Revanth_Boina", key: "abcdef123" }),
+    ).resolves.toEqual({ username: "revanth-boina", hasNotebooks: true });
+  });
+
   it("reads an account with no notebooks as connected rather than as a refused key", async () => {
     respond = () => json([]);
     await expect(verifyKaggleCredentials(CREDENTIAL)).resolves.toEqual({
@@ -361,13 +370,31 @@ describe("listing the account's notebooks", () => {
     respond = () =>
       json([{ ref: "revanth/my-notebook" }, { author: "revanth", slug: "other-notebook" }]);
 
-    await expect(listNotebookRefs(CREDENTIAL)).resolves.toEqual([
+    await expect(listNotebookRefs(CREDENTIAL, "revanth")).resolves.toEqual([
       "revanth/my-notebook",
       "revanth/other-notebook",
     ]);
     expect(calls[0]?.url).toBe(
-      "https://www.kaggle.com/api/v1/kernels/list?user=revanth&page_size=100&page=1",
+      "https://www.kaggle.com/api/v1/kernels/list?page_size=100&page=1&user=revanth",
     );
+  });
+
+  it("asks for the key's own account when no name is given", async () => {
+    respond = () => json([{ ref: "revanthboina/helllo" }]);
+
+    await expect(listNotebookRefs(CREDENTIAL)).resolves.toEqual(["revanthboina/helllo"]);
+    expect(calls[0]?.url).toBe("https://www.kaggle.com/api/v1/kernels/list?page_size=100&page=1");
+  });
+
+  it("reads every page while Kaggle keeps answering with a full one", async () => {
+    const page = (index: number) =>
+      Array.from({ length: 100 }, (_, item) => ({ ref: `revanth/notebook-${index}-${item}` }));
+    respond = (url) => json(page(url.includes("page=2") ? 2 : 1));
+
+    const refs = await listNotebookRefs(CREDENTIAL, "revanth");
+
+    expect(refs).toHaveLength(300);
+    expect(calls).toHaveLength(3);
   });
 
   it("answers null for a page it cannot read", async () => {

@@ -112,6 +112,41 @@ describe("submitting a run", () => {
     expect(calls.filter((call) => call.url.endsWith("/kernels/push"))).toHaveLength(1);
   });
 
+  it("tracks the ref Kaggle says it created", async () => {
+    // Kaggle may normalise the slug; the run is the notebook it names, not the one that was asked for.
+    respond = (url) =>
+      url.endsWith("/kernels/push")
+        ? json({ ref: "revanth/my-notebook-2", versionNumber: 4, url: "" })
+        : json({ code: 404, message: "NotFound" }, 404);
+
+    const { job } = await submitRun({
+      userId: "user-1",
+      credential: CREDENTIAL,
+      idempotencyKey: "attempt-renamed",
+      spec: spec(),
+    });
+
+    expect(job.notebookRef).toBe("revanth/my-notebook-2");
+    expect(job.jobId).toBe("revanth/my-notebook-2#v4");
+  });
+
+  it("refuses to track a run Kaggle created under another account", async () => {
+    respond = (url) =>
+      url.endsWith("/kernels/push")
+        ? json({ ref: "revanthboina/helllo", versionNumber: 1, url: "" })
+        : json({ code: 404, message: "NotFound" }, 404);
+
+    const failure = await submitRun({
+      userId: "user-1",
+      credential: { username: "revanthboina019", key: "abcdef1234567890abcdef" },
+      idempotencyKey: "attempt-other-account",
+      spec: spec({ notebook: { owner: "revanthboina019", slug: "my-notebook" } }),
+    }).catch((error: unknown) => error);
+
+    expect((failure as ApiRouteError).status).toBe(409);
+    expect((failure as ApiRouteError).message).toContain("revanthboina");
+  });
+
   it("does not push anything when the key itself is refused", async () => {
     respond = () => json({ code: 401, message: "Unauthorized" }, 401);
 
@@ -268,6 +303,39 @@ describe("explaining a permission refusal", () => {
     expect((failure as ApiRouteError).status).toBe(403);
     expect((failure as ApiRouteError).message).toContain("Create a new API token");
     expect((failure as ApiRouteError).message).toContain("kernels.get");
+  });
+
+  it("keeps Kaggle's own words when the account's list comes back empty", async () => {
+    // An empty list under the name EmptyFace holds proves nothing, so nothing is claimed from it.
+    respond = (url) => (url.includes("/kernels/list") ? json([]) : refusal());
+
+    const failure = await readRunStatus(CREDENTIAL, "revanth/helllo", "v1").catch(
+      (error: unknown) => error,
+    );
+
+    expect((failure as ApiRouteError).status).toBe(403);
+    expect((failure as ApiRouteError).message).toContain("kernels.get");
+    expect((failure as ApiRouteError).message).not.toContain("does not list");
+  });
+
+  it("names the account the notebook is really under", async () => {
+    const mismatched = { username: "revanthboina019", key: "abcdef1234567890abcdef" };
+    respond = (url) =>
+      url.includes("/kernels/list")
+        ? url.includes("user=revanthboina019")
+          ? json([])
+          : json([{ ref: "revanthboina/helllo" }])
+        : refusal();
+
+    const failure = await readRunStatus(mismatched, "revanthboina019/helllo", "v1").catch(
+      (error: unknown) => error,
+    );
+
+    expect((failure as ApiRouteError).status).toBe(404);
+    expect((failure as ApiRouteError).message).toContain("revanthboina/helllo");
+    expect((failure as ApiRouteError).message).toContain(
+      "Reconnect with the Kaggle username revanthboina",
+    );
   });
 
   it("says the notebook is gone when the account's list does not have it", async () => {
