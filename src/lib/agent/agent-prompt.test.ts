@@ -55,6 +55,31 @@ describe("Kaggle context in the system prompt", () => {
     expect(snapshot.activeRuns).toBe(1);
   });
 
+  it("states the limits the person works inside: one accelerator, read-only datasets", () => {
+    const prompt = buildSystemPrompt(
+      kaggleSnapshotOf(source({ account: { username: "gpucalc" } })),
+      NOW,
+    );
+
+    expect(prompt).toContain("exactly one accelerator");
+    expect(prompt).toContain("multi-GPU");
+    expect(prompt).toContain("Datasets are read-only");
+    expect(prompt).toContain("never create");
+    expect(prompt).toContain("edit or delete a dataset");
+  });
+
+  it("tells the model how to recover from a failed run itself", () => {
+    const prompt = buildSystemPrompt(
+      kaggleSnapshotOf(source({ account: { username: "gpucalc" } })),
+      NOW,
+    );
+
+    expect(prompt).toContain("read its log");
+    expect(prompt).toContain("submit it again to the same notebook");
+    expect(prompt).toContain("do not paste a");
+    expect(prompt).toContain("exposes a session id");
+  });
+
   it("tells the model not to claim a run when Kaggle is not connected", () => {
     const prompt = buildSystemPrompt(kaggleSnapshotOf(source()), NOW);
 

@@ -292,12 +292,12 @@ export default function KaggleRunScreen() {
               );
             })}
           </View>
-          {accelerator !== "cpu" ? (
-            <Text className="mt-2 text-[13px] leading-5 text-muted-foreground">
-              {ACCELERATORS.find((option) => option.value === accelerator)?.detail}. Runs only start
-              when your account has quota left for the week.
-            </Text>
-          ) : null}
+          <Text className="mt-2 text-[13px] leading-5 text-muted-foreground">
+            One accelerator per run — a GPU or a TPU, never both.
+            {accelerator !== "cpu"
+              ? ` ${ACCELERATORS.find((option) => option.value === accelerator)?.detail}; runs start only while your weekly quota lasts.`
+              : ""}
+          </Text>
 
           <View className="mt-5 rounded-control bg-card p-4">
             <Toggle
@@ -366,7 +366,7 @@ export default function KaggleRunScreen() {
             className={`mt-2 text-[13px] leading-5 ${datasetIssue ? "text-destructive" : "text-muted-foreground"}`}
           >
             {datasetIssue ??
-              "Attached datasets appear in the run under /kaggle/input. Paste a dataset’s link or its owner/name."}
+              "Attached datasets appear in the run under /kaggle/input. Datasets are read-only here: EmptyFace attaches the ones you already have and never creates, edits or deletes them."}
           </Text>
 
           <View className="mb-2 mt-5 flex-row items-center justify-between">

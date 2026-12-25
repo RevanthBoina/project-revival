@@ -166,7 +166,8 @@ export const KAGGLE_TOOL_SPECS: ToolSpec[] = [
             type: "array",
             items: { type: "string" },
             maxItems: MAX_DATASET_SOURCES,
-            description: "Datasets to attach, each as owner/dataset-slug.",
+            description:
+              "Existing datasets to attach, each as owner/dataset-slug. Attaching only: this account's datasets are never created, edited or deleted.",
           },
         },
         required: ["code"],
