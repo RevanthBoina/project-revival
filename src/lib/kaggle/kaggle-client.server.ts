@@ -245,38 +245,97 @@ function statusOf(record: Record<string, unknown> | null): KaggleStatusSnapshot 
 }
 
 /**
- * A real authenticated Kaggle request: the account's own notebooks. A key that Kaggle refuses, an account
- * that does not exist, or an answer that is not the kernel listing all fail here, before anything is saved.
+ * How many notebooks an answer lists, or null when the answer is not a listing at all.
+ *
+ * The two Kaggle surfaces disagree: the documented `kernels/list` REST call answers with a bare array, and the
+ * `ListKernels` service with `{kernels: [...]}`. An object carrying no list and no message is still an accepted
+ * request (a fresh account has no notebooks), so that counts as zero rather than as a refused key.
+ */
+function listedNotebooks(body: unknown): number | null {
+  if (Array.isArray(body)) return body.length;
+  const record = asRecord(body);
+  if (!record || isKaggleErrorEnvelope(record)) return null;
+  for (const field of ["kernels", "items"]) {
+    const value = record[field];
+    if (Array.isArray(value)) return value.length;
+  }
+  const explained = "code" in record || "message" in record || "error" in record;
+  return explained ? null : 0;
+}
+
+/** A 200 that still carries Kaggle's `{code, message}` is its refusal, not a listing. */
+function envelopeFailure(
+  record: Record<string, unknown>,
+  credentials: KaggleCredentials,
+): KaggleFailure {
+  const code = typeof record["code"] === "number" ? record["code"] : 0;
+  const detail = errorDetail(record, credentials.key);
+  if (code === 401 || code === 403) {
+    return new KaggleFailure(
+      "credentials",
+      code,
+      "Kaggle rejected this API key. Create a new token in Kaggle settings and connect again.",
+    );
+  }
+  return new KaggleFailure(
+    "rejected",
+    code,
+    detail
+      ? `Kaggle rejected checking this API key: ${detail}`
+      : "Kaggle rejected checking this API key.",
+  );
+}
+
+/**
+ * A real authenticated Kaggle request: the account's own notebooks. Either Kaggle surface may answer, and only
+ * a refusal from Kaggle itself counts as a bad key; an answer EmptyFace cannot read falls through to the other
+ * surface and, if both are unreadable, is reported as such instead of blaming the user's token.
  */
 export async function verifyKaggleCredentials(
   credentials: KaggleCredentials,
 ): Promise<{ username: string; hasNotebooks: boolean }> {
-  const path = `/v1/kernels/list?user=${encodeURIComponent(credentials.username)}&pageSize=1&page=1`;
-  const request: KaggleRequest = { method: "GET", path, action: "checking this API key" };
-  const body = await withRestFallback(
-    () => requestJson(credentials, request),
-    () =>
-      requestJson(credentials, {
-        method: "POST",
-        path: "/v1/kernels.KernelsApiService/ListKernels",
-        body: { user: credentials.username, pageSize: 1 },
-        action: request.action,
-      }),
-  );
-  const record = asRecord(body);
-  if (!record || isKaggleErrorEnvelope(record)) {
-    // A 200 that is a login page or a proxy error means the credential was not accepted.
+  const username = credentials.username.trim();
+  const action = "checking this API key";
+  const rest: KaggleRequest = {
+    method: "GET",
+    path: `/v1/kernels/list?user=${encodeURIComponent(username)}&page_size=1&page=1`,
+    action,
+  };
+  const rpc: KaggleRequest = {
+    method: "POST",
+    path: "/v1/kernels.KernelsApiService/ListKernels",
+    body: { user: username, pageSize: 1 },
+    action,
+  };
+
+  let unreadable = false;
+  for (const request of [rest, rpc]) {
+    let body: unknown;
+    try {
+      body = await requestJson(credentials, request);
+    } catch (error) {
+      // A surface that is not served at all leaves the other one as the only way to ask.
+      if (error instanceof KaggleFailure && error.kind === "missingEndpoint") continue;
+      throw error;
+    }
+    const listed = listedNotebooks(body);
+    if (listed !== null) return { username, hasNotebooks: listed > 0 };
+    const record = asRecord(body);
+    if (record && isKaggleErrorEnvelope(record)) throw envelopeFailure(record, credentials);
+    unreadable = true;
+  }
+  if (unreadable) {
     throw new KaggleFailure(
-      "credentials",
-      401,
-      "Kaggle did not accept this API key. Create a new token in Kaggle settings and try again.",
+      "unavailable",
+      502,
+      "Kaggle answered the key check with a page EmptyFace could not read. Try again, then create a new token in Kaggle settings if it keeps happening.",
     );
   }
-  const kernels = record["kernels"];
-  return {
-    username: credentials.username,
-    hasNotebooks: Array.isArray(kernels) && kernels.length > 0,
-  };
+  throw new KaggleFailure(
+    "missingEndpoint",
+    405,
+    "Kaggle does not serve checking this API key here.",
+  );
 }
 
 /** Status of one submitted version. Version-pinned, so a newer run of the same notebook cannot be confused with it. */
@@ -323,14 +382,15 @@ export async function getCurrentVersionNumber(
     () =>
       requestJson(credentials, {
         method: "GET",
-        path: `/v1/kernels/list?user=${encodeURIComponent(notebook.owner)}&pageSize=50&page=1`,
+        path: `/v1/kernels/list?user=${encodeURIComponent(notebook.owner)}&page_size=50&page=1`,
         action: "reading the notebook",
       }),
   );
   const metadata = asRecord(asRecord(body)?.["metadata"]);
   const direct = metadata?.["currentVersionNumber"];
   if (typeof direct === "number" && direct > 0) return Math.trunc(direct);
-  const kernels = asRecord(body)?.["kernels"];
+  // The list call answers with a bare array; the service call wraps the same entries in `kernels`.
+  const kernels = Array.isArray(body) ? body : asRecord(body)?.["kernels"];
   if (Array.isArray(kernels)) {
     for (const item of kernels) {
       const kernel = asRecord(item);
