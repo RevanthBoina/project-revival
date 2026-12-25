@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cancelKernelSession,
   fetchKernelLog,
+  findKernelSessionId,
   getCurrentVersionNumber,
   getKernelSessionStatus,
   KaggleFailure,
@@ -401,6 +402,50 @@ describe("listing the account's notebooks", () => {
     respond = () => new Response("<html>forbidden</html>", { status: 403 });
 
     await expect(listNotebookRefs(CREDENTIAL)).rejects.toMatchObject({ kind: "forbidden" });
+  });
+});
+
+describe("looking for a session to stop", () => {
+  it("takes the id the service call gives", async () => {
+    respond = (url) =>
+      url.includes("KernelsApiService")
+        ? json({ status: "RUNNING", kernelSessionId: 8675309 })
+        : json({ status: "RUNNING" });
+
+    await expect(findKernelSessionId(CREDENTIAL, NOTEBOOK, "v4")).resolves.toBe(8675309);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body).toEqual({
+      userName: "revanth",
+      kernelSlug: "my-notebook",
+      versionLabel: "v4",
+    });
+  });
+
+  it("reads an id Kaggle writes as a string, or under a session object", async () => {
+    respond = () => json({ status: "RUNNING", sessionId: "445566" });
+    await expect(findKernelSessionId(CREDENTIAL, NOTEBOOK, "v4")).resolves.toBe(445566);
+
+    respond = () => json({ status: "RUNNING", session: { id: 7788 } });
+    await expect(findKernelSessionId(CREDENTIAL, NOTEBOOK, "v4")).resolves.toBe(7788);
+
+    respond = () => json({ status: "RUNNING", kernelSession: { kernel_session_id: "99" } });
+    await expect(findKernelSessionId(CREDENTIAL, NOTEBOOK, "v4")).resolves.toBe(99);
+  });
+
+  it("answers null when neither surface names a session", async () => {
+    respond = () => json({ status: "COMPLETE" });
+
+    await expect(findKernelSessionId(CREDENTIAL, NOTEBOOK, "v4")).resolves.toBeNull();
+    expect(calls).toHaveLength(2);
+  });
+
+  it("asks the documented call when the service call is refused", async () => {
+    respond = (url) =>
+      url.includes("KernelsApiService")
+        ? new Response("", { status: 403 })
+        : json({ kernelSessionId: 1234 });
+
+    await expect(findKernelSessionId(CREDENTIAL, NOTEBOOK, "v4")).resolves.toBe(1234);
   });
 });
 

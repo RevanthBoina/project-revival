@@ -8,6 +8,7 @@ import {
   readRunOutputs,
   readRunStatus,
   recallSubmission,
+  requestRunCancel,
   submitRun,
 } from "./kaggle-jobs.server";
 
@@ -349,5 +350,36 @@ describe("explaining a permission refusal", () => {
     expect(failure).toBeInstanceOf(ApiRouteError);
     expect((failure as ApiRouteError).status).toBe(404);
     expect((failure as ApiRouteError).message).toContain("does not list revanth/my-notebook");
+  });
+});
+
+describe("stopping a run", () => {
+  it("looks for a session id before giving up on a run that has none stored", async () => {
+    respond = (url) => {
+      if (url.includes("KernelsApiService") && url.endsWith("GetKernelSessionStatus")) {
+        return json({ status: "RUNNING", kernelSessionId: 4242 });
+      }
+      if (url.endsWith("CancelKernelSession")) return json({});
+      return json({ status: "RUNNING" });
+    };
+
+    const answer = await requestRunCancel(CREDENTIAL, "revanth/my-notebook", "v2", null);
+
+    expect(answer.cancelled).toBe(true);
+    expect(calls.some((call) => call.url.endsWith("/CancelKernelSession"))).toBe(true);
+    expect(calls.some((call) => call.url.includes("GetKernelSessionStatus"))).toBe(true);
+  });
+
+  it("says plainly when Kaggle named no session at all", async () => {
+    respond = () => json({ status: "RUNNING" });
+
+    const failure = await requestRunCancel(CREDENTIAL, "revanth/my-notebook", "v2", null).catch(
+      (error: unknown) => error,
+    );
+
+    expect((failure as ApiRouteError).status).toBe(409);
+    expect((failure as ApiRouteError).message).toContain("numeric id");
+    expect((failure as ApiRouteError).message).toContain("kaggle.com");
+    expect(calls.some((call) => call.url.endsWith("/CancelKernelSession"))).toBe(false);
   });
 });

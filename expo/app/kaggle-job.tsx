@@ -357,7 +357,7 @@ export default function KaggleJobScreen() {
                 <Text className="mt-1 text-sm leading-5 text-muted-foreground">
                   {job.sessionId
                     ? "Kaggle stops the session it is running now."
-                    : "Kaggle's API does not expose a stop operation for this run, so the request will be refused."}
+                    : "Kaggle stops a session only by the id it gives a live run. EmptyFace will look for one; if Kaggle has none, the notebook page is the way to stop it."}
                 </Text>
                 <View className="mt-3 flex-row gap-2">
                   <Pressable

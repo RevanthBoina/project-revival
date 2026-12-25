@@ -7,6 +7,7 @@ import {
   cancelKernelSession,
   fetchKernelLog,
   getCurrentVersionNumber,
+  findKernelSessionId,
   getKernelSessionStatus,
   KaggleFailure,
   listKernelSessionOutput,
@@ -369,15 +370,18 @@ export async function requestRunCancel(
   sessionId: number | null,
 ): Promise<{ cancelled: boolean; status: KaggleStatus; message: string }> {
   const notebook = ownedNotebook(notebookRef, credential);
-  if (!sessionId) {
+  // A run whose id was never seen gets one more look, on both surfaces, before the app is told there is nothing
+  // to stop.
+  const session = sessionId ?? (await findKernelSessionId(credential, notebook, versionLabel));
+  if (!session) {
     throw apiError(
       409,
-      "Kaggle's API does not expose a stop operation for this run. Save a new version or stop it from the notebook page on kaggle.com.",
+      "Kaggle can stop a session only by the numeric id it gives a running run, and it gave none for this one. Open the notebook on kaggle.com and use Stop session, or save a new version to replace it.",
     );
   }
   let answer: { cancelled: boolean; message: string };
   try {
-    answer = await cancelKernelSession(credential, sessionId);
+    answer = await cancelKernelSession(credential, session);
   } catch (error) {
     throw kaggleApiError(error);
   }

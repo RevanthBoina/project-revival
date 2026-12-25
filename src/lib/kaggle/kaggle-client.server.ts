@@ -251,11 +251,31 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+const SESSION_FIELDS = ["kernelSessionId", "kernel_session_id", "sessionId", "session_id"];
+
+/** Kaggle writes the id as a number in some answers and as a string in others. */
+function asSessionId(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return Math.trunc(value);
+  if (typeof value === "string" && /^[0-9]{1,15}$/.test(value.trim())) {
+    const parsed = Number(value.trim());
+    return parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
 function sessionIdOf(record: Record<string, unknown> | null): number | null {
   if (!record) return null;
-  for (const field of ["kernelSessionId", "sessionId"]) {
-    const value = record[field];
-    if (typeof value === "number" && Number.isFinite(value) && value > 0) return Math.trunc(value);
+  for (const field of SESSION_FIELDS) {
+    const id = asSessionId(record[field]);
+    if (id !== null) return id;
+  }
+  for (const field of ["session", "kernelSession"]) {
+    const nested = asRecord(record[field]);
+    if (!nested) continue;
+    for (const key of ["id", ...SESSION_FIELDS]) {
+      const id = asSessionId(nested[key]);
+      if (id !== null) return id;
+    }
   }
   return null;
 }
@@ -781,6 +801,45 @@ async function readCapped(response: Response, limit: number): Promise<string> {
     // A dropped stream still leaves the log lines already received.
   }
   return (text + decoder.decode()).slice(0, limit);
+}
+
+/**
+ * The numeric id Kaggle needs to stop a session, looked for only when one is actually needed: the documented
+ * status call rarely carries one, the version-pinned service call sometimes does, and neither is worth asking on
+ * every poll.
+ */
+export async function findKernelSessionId(
+  credentials: KaggleCredentials,
+  notebook: { owner: string; slug: string },
+  versionLabel?: string,
+): Promise<number | null> {
+  const action = "looking for the run's session";
+  const requests: KaggleRequest[] = [
+    {
+      method: "POST",
+      path: "/v1/kernels.KernelsApiService/GetKernelSessionStatus",
+      body: {
+        userName: notebook.owner,
+        kernelSlug: notebook.slug,
+        ...(versionLabel ? { versionLabel } : {}),
+      },
+      action,
+    },
+    {
+      method: "GET",
+      path: `/v1/kernels/status?userName=${encodeURIComponent(notebook.owner)}&kernelSlug=${encodeURIComponent(notebook.slug)}`,
+      action,
+    },
+  ];
+  for (const request of requests) {
+    try {
+      const id = sessionIdOf(asRecord(await requestJson(credentials, request)));
+      if (id !== null) return id;
+    } catch (error) {
+      if (!isSurfaceRefusal(error)) throw error;
+    }
+  }
+  return null;
 }
 
 /**
