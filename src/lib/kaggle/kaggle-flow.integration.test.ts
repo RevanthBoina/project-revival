@@ -79,6 +79,22 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     });
     return;
   }
+  if (url.startsWith("/api/v1/kernels/status")) {
+    // The documented status call: no version in the request, and it answers for the newest one.
+    const query = new URL(url, baseUrl).searchParams;
+    if (query.get("userName") !== CREDENTIAL.username) {
+      json(response, 403, { code: 403, message: "You do not have access to this kernel" });
+      return;
+    }
+    const busy = query.get("kernelSlug") === "busy-notebook";
+    json(response, 200, {
+      status: busy ? "running" : "complete",
+      failureMessage: "",
+      versionNumber: busy ? 1 : 3,
+      kernelSessionId: busy ? 991 : 4242,
+    });
+    return;
+  }
   if (url === "/api/v1/kernels.KernelsApiService/GetKernelSessionStatus") {
     const record = (parsed ?? {}) as {
       userName?: string;

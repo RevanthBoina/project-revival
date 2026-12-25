@@ -255,18 +255,43 @@ describe("submitting a version", () => {
 });
 
 describe("reading a run's state", () => {
-  it("pins the status call to the submitted version", async () => {
-    respond = () => json({ status: "RUNNING", failureMessage: "" });
+  it("asks the documented status call, which needs no version", async () => {
+    respond = () => json({ status: "RUNNING", failureMessage: "", versionNumber: 4 });
     const snapshot = await getKernelSessionStatus(CREDENTIAL, NOTEBOOK, "v4");
 
     expect(snapshot).toEqual({ status: "running", failureMessage: null, sessionId: null });
+    expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe(
-      "https://www.kaggle.com/api/v1/kernels.KernelsApiService/GetKernelSessionStatus",
+      "https://www.kaggle.com/api/v1/kernels/status?userName=revanth&kernelSlug=my-notebook",
     );
-    expect(calls[0]?.body).toEqual({
+  });
+
+  it("asks for the exact version when the newest run is a later one", async () => {
+    respond = (url) =>
+      url.includes("KernelsApiService")
+        ? json({ status: "COMPLETE", versionLabel: "v4" })
+        : json({ status: "RUNNING", versionNumber: 7 });
+
+    await expect(getKernelSessionStatus(CREDENTIAL, NOTEBOOK, "v4")).resolves.toMatchObject({
+      status: "complete",
+    });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.body).toEqual({
       userName: "revanth",
       kernelSlug: "my-notebook",
       versionLabel: "v4",
+    });
+  });
+
+  it("says a run has been superseded instead of reporting a newer run's state", async () => {
+    respond = (url) =>
+      url.includes("KernelsApiService")
+        ? new Response("", { status: 403 })
+        : json({ status: "RUNNING", versionNumber: 7 });
+
+    await expect(getKernelSessionStatus(CREDENTIAL, NOTEBOOK, "v4")).rejects.toMatchObject({
+      kind: "forbidden",
+      message: expect.stringContaining("no longer the newest"),
     });
   });
 
@@ -285,18 +310,38 @@ describe("reading a run's state", () => {
     });
   });
 
-  it("uses the documented REST status when the RPC path is not served", async () => {
+  it("asks the service call when the documented status path is not served", async () => {
     respond = (url) =>
       url.includes("KernelsApiService")
-        ? new Response("", { status: 404 })
-        : json({ status: "COMPLETE" });
+        ? json({ status: "COMPLETE" })
+        : new Response("", { status: 404 });
 
     await expect(getKernelSessionStatus(CREDENTIAL, NOTEBOOK, "v4")).resolves.toMatchObject({
       status: "complete",
     });
     expect(calls[1]?.url).toBe(
-      "https://www.kaggle.com/api/v1/kernels/status?userName=revanth&kernelSlug=my-notebook",
+      "https://www.kaggle.com/api/v1/kernels.KernelsApiService/GetKernelSessionStatus",
     );
+  });
+
+  it("reports a refused key from both surfaces as a refusal, with the action named", async () => {
+    // This is the message a person sees when Kaggle answers 403 to both ways of asking.
+    respond = () => new Response("<html>forbidden</html>", { status: 403 });
+
+    await expect(getKernelSessionStatus(CREDENTIAL, NOTEBOOK, "v4")).rejects.toMatchObject({
+      kind: "forbidden",
+      message:
+        "Kaggle refused access while checking the run's status. Reconnect your Kaggle key if that notebook is yours, or use one this account owns.",
+    });
+  });
+
+  it("reads a run with no version asked for from one call", async () => {
+    respond = () => json({ status: "COMPLETE" });
+
+    await expect(getKernelSessionStatus(CREDENTIAL, NOTEBOOK)).resolves.toMatchObject({
+      status: "complete",
+    });
+    expect(calls).toHaveLength(1);
   });
 });
 
