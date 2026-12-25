@@ -13,8 +13,10 @@ import {
 
 import { fetchAccountConversations, uploadConversation } from "./cloud-sync";
 import {
+  isChatEvent,
   makeLocalId,
   titleForPrompt,
+  type ChatEvent,
   type ChatMessage,
   type Conversation,
   type MessageStatus,
@@ -86,11 +88,13 @@ interface AppStateContextValue {
     assistantId: string;
     messages: ChatMessage[];
   };
+  /** `events` replaces the reply's command cards when given; omitted, they are left as they are. */
   updateAssistant(
     conversationId: string,
     messageId: string,
     content: string,
     status: MessageStatus,
+    events?: ChatEvent[],
   ): void;
   setProvider(provider: ProviderSettings | null): void;
   setKaggleAccount(account: KaggleAccount | null): void;
@@ -126,11 +130,16 @@ function parseSavedState(raw: string): AppState {
   const conversations = Array.isArray(value.conversations)
     ? value.conversations.filter(isConversation).map((conversation) => ({
         ...conversation,
-        messages: conversation.messages
-          .filter(isMessage)
-          .map((message) =>
-            message.status === "streaming" ? { ...message, status: "failed" as const } : message,
-          ),
+        messages: conversation.messages.filter(isMessage).map((message) => {
+          const events = Array.isArray(message.events)
+            ? message.events.filter(isChatEvent)
+            : undefined;
+          const next: ChatMessage =
+            message.status === "streaming"
+              ? { ...message, status: "failed" as const }
+              : { ...message };
+          return events && events.length > 0 ? { ...next, events } : { ...next, events: undefined };
+        }),
       }))
     : [];
   const provider = isProvider(value.provider)
@@ -227,7 +236,8 @@ function isSavedArtifact(value: unknown): value is SavedArtifact {
 
 /** Saved Kaggle state from an older build may be partial; anything unreadable is dropped, not guessed at. */
 function parseKaggleState(value: unknown): KaggleState {
-  if (!value || typeof value !== "object") return { account: null, jobs: [], artifacts: [], lastRun: null };
+  if (!value || typeof value !== "object")
+    return { account: null, jobs: [], artifacts: [], lastRun: null };
   const state = value as Partial<KaggleState>;
   return {
     account: isKaggleAccount(state.account)
@@ -441,7 +451,13 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
   );
 
   const updateAssistant = useCallback(
-    (conversationId: string, messageId: string, content: string, status: MessageStatus) => {
+    (
+      conversationId: string,
+      messageId: string,
+      content: string,
+      status: MessageStatus,
+      events?: ChatEvent[],
+    ) => {
       const current = stateRef.current;
       const conversations = current.conversations.map((conversation) => {
         if (conversation.id !== conversationId) return conversation;
@@ -449,7 +465,14 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
           ...conversation,
           updatedAt: Date.now(),
           messages: conversation.messages.map((message) =>
-            message.id === messageId ? { ...message, content, status } : message,
+            message.id === messageId
+              ? {
+                  ...message,
+                  content,
+                  status,
+                  ...(events ? { events } : {}),
+                }
+              : message,
           ),
         };
       });

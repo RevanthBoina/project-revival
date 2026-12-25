@@ -1,7 +1,8 @@
 import { Tabs } from "expo-router/js-tabs";
 import { SymbolView } from "expo-symbols";
 
-import { FloatingTabBar } from "@/components/floating-tab-bar";
+// The web tab bar lives in the `.web` variant; naming the file keeps TypeScript and Metro on the same module.
+import { FloatingTabBar } from "@/components/floating-tab-bar.web";
 import { APP_TABS } from "@/lib/tabs";
 import { useThemeColors } from "@/lib/theme";
 
