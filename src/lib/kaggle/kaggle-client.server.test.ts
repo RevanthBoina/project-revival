@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cancelKernelSession,
   fetchKernelLog,
+  getCurrentVersionNumber,
   getKernelSessionStatus,
   KaggleFailure,
   listKernelSessionOutput,
@@ -72,12 +73,13 @@ afterEach(() => {
 
 describe("verifying a pasted key", () => {
   it("asks Kaggle for the account's own notebooks with basic auth", async () => {
-    respond = () => json({ kernels: [{ ref: "revanth/my-notebook" }] });
+    // The documented list call answers with a bare array, not with `{kernels}`.
+    respond = () => json([{ ref: "revanth/my-notebook" }]);
     const account = await verifyKaggleCredentials(CREDENTIAL);
 
     expect(account).toEqual({ username: "revanth", hasNotebooks: true });
     expect(calls[0]?.url).toBe(
-      "https://www.kaggle.com/api/v1/kernels/list?user=revanth&pageSize=1&page=1",
+      "https://www.kaggle.com/api/v1/kernels/list?user=revanth&page_size=1&page=1",
     );
     expect(calls[0]?.method).toBe("GET");
     expect(calls[0]?.headers.get("Authorization")).toBe(
@@ -86,10 +88,67 @@ describe("verifying a pasted key", () => {
   });
 
   it("uses a bearer token when the key is one of Kaggle's access tokens", async () => {
-    respond = () => json({ kernels: [] });
+    respond = () => json([]);
     await verifyKaggleCredentials({ username: "revanth", key: "KGAT_abcdef1234567890" });
 
     expect(calls[0]?.headers.get("Authorization")).toBe("Bearer KGAT_abcdef1234567890");
+  });
+
+  it("accepts the service call's answer to a key that has already passed the list check", async () => {
+    // The RPC surface wraps its page; both shapes describe the same listing.
+    respond = () => json({ kernels: [{ ref: "revanth/my-notebook" }] });
+
+    await expect(verifyKaggleCredentials(CREDENTIAL)).resolves.toEqual({
+      username: "revanth",
+      hasNotebooks: true,
+    });
+  });
+
+  it("reads an account with no notebooks as connected rather than as a refused key", async () => {
+    respond = () => json([]);
+    await expect(verifyKaggleCredentials(CREDENTIAL)).resolves.toEqual({
+      username: "revanth",
+      hasNotebooks: false,
+    });
+
+    respond = () => json({});
+    await expect(verifyKaggleCredentials(CREDENTIAL)).resolves.toEqual({
+      username: "revanth",
+      hasNotebooks: false,
+    });
+  });
+
+  it("calls the service when the documented path answers with a page it cannot read", async () => {
+    respond = (url) =>
+      url.includes("kernels/list")
+        ? new Response("<html>sign in</html>", { status: 200 })
+        : json({ kernels: [{ ref: "revanth/my-notebook" }], nextPageToken: "" });
+
+    await expect(verifyKaggleCredentials(CREDENTIAL)).resolves.toEqual({
+      username: "revanth",
+      hasNotebooks: true,
+    });
+    expect(calls.map((call) => call.url)).toContain(
+      "https://www.kaggle.com/api/v1/kernels.KernelsApiService/ListKernels",
+    );
+  });
+
+  it("never blames the token when both Kaggle surfaces answer unreadably", async () => {
+    respond = () => new Response("<html>sign in</html>", { status: 200 });
+
+    const failure = await verifyKaggleCredentials(CREDENTIAL).catch((error: unknown) => error);
+    expect((failure as KaggleFailure).kind).toBe("unavailable");
+    expect((failure as KaggleFailure).message).toContain("could not read");
+    expect((failure as KaggleFailure).message).not.toContain("Create a new token");
+    expect((failure as KaggleFailure).message).not.toContain(CREDENTIAL.key);
+  });
+
+  it("treats a refusal carried inside a 200 as a refused key", async () => {
+    respond = () => json({ code: 401, message: "Unauthorized" });
+
+    await expect(verifyKaggleCredentials(CREDENTIAL)).rejects.toMatchObject({
+      kind: "credentials",
+    });
   });
 
   it("fails on a refused key without repeating the key anywhere", async () => {
@@ -99,14 +158,6 @@ describe("verifying a pasted key", () => {
     expect(failure).toBeInstanceOf(KaggleFailure);
     expect((failure as KaggleFailure).kind).toBe("credentials");
     expect((failure as KaggleFailure).message).not.toContain(CREDENTIAL.key);
-  });
-
-  it("fails when Kaggle answers with something that is not the kernel listing", async () => {
-    respond = () => new Response("<html>sign in</html>", { status: 200 });
-
-    await expect(verifyKaggleCredentials(CREDENTIAL)).rejects.toMatchObject({
-      kind: "credentials",
-    });
   });
 
   it("reports a rate limit as its own failure", async () => {
@@ -327,6 +378,47 @@ describe("stopping a session", () => {
     await expect(cancelKernelSession(CREDENTIAL, 42)).resolves.toEqual({
       cancelled: true,
       message: "Kaggle accepted the stop request.",
+    });
+  });
+});
+
+describe("reading a notebook's current version", () => {
+  it("finds it in the list call's bare array", async () => {
+    respond = () => json([{ slug: "my-notebook", currentVersionNumber: 7 }]);
+
+    await expect(getCurrentVersionNumber(CREDENTIAL, NOTEBOOK)).resolves.toBe(7);
+  });
+
+  it("still reads the service call's wrapped page", async () => {
+    respond = () => json({ kernels: [{ slug: "my-notebook", currentVersionNumber: 4 }] });
+
+    await expect(getCurrentVersionNumber(CREDENTIAL, NOTEBOOK)).resolves.toBe(4);
+  });
+
+  it("ignores another notebook's version", async () => {
+    respond = () => json([{ slug: "someone-elses-notebook", currentVersionNumber: 9 }]);
+
+    await expect(getCurrentVersionNumber(CREDENTIAL, NOTEBOOK)).resolves.toBeNull();
+  });
+});
+
+describe("verifying a key against a Kaggle that serves neither surface", () => {
+  it("reports the missing endpoint rather than blaming the key", async () => {
+    respond = () => new Response("<html>not found</html>", { status: 404 });
+
+    await expect(verifyKaggleCredentials(CREDENTIAL)).rejects.toMatchObject({
+      kind: "missingEndpoint",
+    });
+  });
+
+  it("still reports an unreadable answer when only one surface answers", async () => {
+    respond = (url) =>
+      url.includes("KernelsApiService")
+        ? new Response("<html>not found</html>", { status: 404 })
+        : new Response("<html>sign in</html>", { status: 200 });
+
+    await expect(verifyKaggleCredentials(CREDENTIAL)).rejects.toMatchObject({
+      kind: "unavailable",
     });
   });
 });

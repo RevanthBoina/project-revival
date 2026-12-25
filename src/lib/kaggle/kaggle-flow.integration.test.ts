@@ -65,7 +65,8 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   }
 
   if (url.startsWith("/api/v1/kernels/list")) {
-    json(response, 200, { kernels: [{ slug: "demo-notebook", currentVersionNumber: 3 }] });
+    // What the documented endpoint really answers: a bare array of the account's notebooks.
+    json(response, 200, [{ slug: "demo-notebook", currentVersionNumber: 3 }]);
     return;
   }
   if (url === "/api/v1/kernels/push") {
