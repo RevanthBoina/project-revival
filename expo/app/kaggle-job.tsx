@@ -53,17 +53,21 @@ export default function KaggleJobScreen() {
   const versionLabel = job?.versionLabel ?? "";
   const active = job ? isActiveStatus(job.status) : false;
 
-  /** Status, log and output list in one pass; each piece is stored as soon as it arrives. */
+  /**
+   * Status, log and output list in one pass; each piece is stored as soon as it arrives. The three calls are made
+   * side by side because Kaggle answers them independently: a key that may not read the live log still lists
+   * files, and a refused status must not leave the screen empty. The first failure is reported, not thrown.
+   */
   const refreshAll = useCallback(
-    async (credential: KaggleCredential) => {
-      if (!jobId || !notebookRef || !versionLabel) return;
+    async (credential: KaggleCredential): Promise<{ failure: unknown | null }> => {
+      if (!jobId || !notebookRef || !versionLabel) return { failure: null };
       const target = { notebookRef, versionLabel };
-      const report = await fetchKaggleStatus(credential, target);
-      applyKaggleStatus(jobId, report);
-      const [logs, outputs] = await Promise.allSettled([
+      const [status, logs, outputs] = await Promise.allSettled([
+        fetchKaggleStatus(credential, target),
         fetchKaggleLogs(credential, target),
         fetchKaggleOutputs(credential, target),
       ]);
+      if (status.status === "fulfilled") applyKaggleStatus(jobId, status.value);
       if (logs.status === "fulfilled" && logs.value.log) {
         updateKaggleJob(jobId, { log: logs.value.log, logFetchedAt: logs.value.fetchedAt });
       }
@@ -73,6 +77,8 @@ export default function KaggleJobScreen() {
           outputsFetchedAt: outputs.value.fetchedAt,
         });
       }
+      const failed = [status, logs, outputs].find((result) => result.status === "rejected");
+      return { failure: failed && failed.status === "rejected" ? failed.reason : null };
     },
     [jobId, notebookRef, versionLabel, applyKaggleStatus, updateKaggleJob],
   );
@@ -99,14 +105,16 @@ export default function KaggleJobScreen() {
     };
   }, [ready, jobId, active, refreshAll]);
 
-  // A run that finished arrives with a stored status but no log yet; fill it in when the screen opens.
+  // A run that finished arrives with a stored status but no log yet; fill it in when the screen opens, and say
+  // why if Kaggle would not hand it over, so an empty log is never a dead end.
   useEffect(() => {
     if (!ready || !job || active || job.log !== undefined) return;
     void (async () => {
       try {
         const credential = await readKaggleCredential();
         if (!credential) return;
-        await refreshAll(credential);
+        const { failure } = await refreshAll(credential);
+        if (failure && job.log === undefined) setError(describeKaggleFailure(failure));
       } catch {
         // The screen still shows what it knows; Refresh retries.
       }
@@ -133,7 +141,8 @@ export default function KaggleJobScreen() {
     setBusy("refresh");
     setNote(null);
     await withCredential(async (credential) => {
-      await refreshAll(credential);
+      const { failure } = await refreshAll(credential);
+      if (failure) throw failure;
       setNote("Checked with Kaggle just now.");
     });
     setBusy(null);
@@ -470,7 +479,9 @@ export default function KaggleJobScreen() {
                           saved ? `Open ${file.name}` : `Save ${file.name} to Library`
                         }
                         className={`min-h-[44px] min-w-[72px] items-center justify-center rounded-control px-3 ${saved ? "bg-secondary active:opacity-70" : "bg-primary/15 active:bg-primary/20"}`}
-                        onPress={() => (saved ? void openSaved(artifactId) : void saveFile(file.name))}
+                        onPress={() =>
+                          saved ? void openSaved(artifactId) : void saveFile(file.name)
+                        }
                       >
                         <Text
                           className={`text-[13px] font-semibold ${saved ? "text-foreground" : "text-primary"}`}

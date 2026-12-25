@@ -2,7 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiRouteError } from "@/lib/api-route";
 
-import { forgetSubmissions, readRunLogs, recallSubmission, submitRun } from "./kaggle-jobs.server";
+import {
+  forgetSubmissions,
+  readRunLogs,
+  readRunOutputs,
+  readRunStatus,
+  recallSubmission,
+  submitRun,
+} from "./kaggle-jobs.server";
 
 const CREDENTIAL = { username: "revanth", key: "abcdef1234567890abcdef" };
 
@@ -224,6 +231,17 @@ describe("reading a run's log", () => {
     expect(logs.truncated).toBe(false);
   });
 
+  it("keeps the stored log when the live stream is refused a permission", async () => {
+    respond = (url) =>
+      url.includes("logs/stream")
+        ? json({ code: 403, message: "Permission 'kernels.get' was denied" }, 403)
+        : json({ log: "epoch 9 done", files: [] });
+
+    await expect(readRunLogs(CREDENTIAL, "revanth/my-notebook", "v2")).resolves.toMatchObject({
+      log: "epoch 9 done",
+    });
+  });
+
   it("refuses another account's notebook before calling Kaggle", async () => {
     const failure = await readRunLogs(CREDENTIAL, "someone-else/their-notebook", "v2").catch(
       (error: unknown) => error,
@@ -232,5 +250,36 @@ describe("reading a run's log", () => {
     expect(failure).toBeInstanceOf(ApiRouteError);
     expect((failure as ApiRouteError).status).toBe(403);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("explaining a permission refusal", () => {
+  const refusal = () => json({ code: 403, message: "Permission 'kernels.get' was denied" }, 403);
+
+  it("points at the token when Kaggle lets the notebook list through but not the run", async () => {
+    respond = (url) =>
+      url.includes("/kernels/list") ? json([{ ref: "revanth/my-notebook" }]) : refusal();
+
+    const failure = await readRunStatus(CREDENTIAL, "revanth/my-notebook", "v2").catch(
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(ApiRouteError);
+    expect((failure as ApiRouteError).status).toBe(403);
+    expect((failure as ApiRouteError).message).toContain("Create a new API token");
+    expect((failure as ApiRouteError).message).toContain("kernels.get");
+  });
+
+  it("says the notebook is gone when the account's list does not have it", async () => {
+    respond = (url) =>
+      url.includes("/kernels/list") ? json([{ ref: "revanth/something-else" }]) : refusal();
+
+    const failure = await readRunOutputs(CREDENTIAL, "revanth/my-notebook", "v2").catch(
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(ApiRouteError);
+    expect((failure as ApiRouteError).status).toBe(404);
+    expect((failure as ApiRouteError).message).toContain("does not list revanth/my-notebook");
   });
 });

@@ -10,6 +10,7 @@ import {
   getKernelSessionStatus,
   KaggleFailure,
   listKernelSessionOutput,
+  listNotebookRefs,
   submitKernelVersion,
   type KaggleCredentials,
   type KaggleSubmitResult,
@@ -61,6 +62,7 @@ export function kaggleApiError(error: unknown): Error {
     case "credentials":
       return apiError(422, error.message);
     case "forbidden":
+    case "permission":
       return apiError(403, error.message);
     case "notFound":
       return apiError(404, error.message);
@@ -87,6 +89,38 @@ function ownedNotebook(notebookRef: string, credential: KaggleCredentials) {
     );
   }
   return notebook;
+}
+
+/**
+ * Kaggle answers "Permission 'kernels.get' was denied" both when the key may not read run data and when the
+ * notebook is not under the connected account at all. The notebook list is the one call such a key can always
+ * make, so it settles which of the two this is and the person gets advice they can act on.
+ */
+async function explainRefusal(
+  credential: KaggleCredentials,
+  notebook: { ref: string },
+  error: unknown,
+): Promise<unknown> {
+  if (!(error instanceof KaggleFailure) || error.kind !== "permission") return error;
+  let listed: string[] | null;
+  try {
+    listed = await listNotebookRefs(credential);
+  } catch {
+    return error;
+  }
+  if (!listed) return error;
+  if (listed.includes(notebook.ref.toLowerCase())) {
+    return new KaggleFailure(
+      "permission",
+      403,
+      `Kaggle let this key list your notebooks but not read ${notebook.ref} (${error.message.replace(/^Kaggle refused access while [^:]+: /, "")}). Create a new API token from Kaggle settings (Create New Token) and connect it again.`,
+    );
+  }
+  return new KaggleFailure(
+    "notFound",
+    404,
+    `Kaggle does not list ${notebook.ref} under this account, so it may have been renamed, moved or deleted. Open it on kaggle.com, or start a new run.`,
+  );
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -232,7 +266,7 @@ export async function readRunStatus(
     const snapshot = await getKernelSessionStatus(credential, notebook, versionLabel);
     return { ...snapshot, checkedAt: Date.now() };
   } catch (error) {
-    throw kaggleApiError(error);
+    throw kaggleApiError(await explainRefusal(credential, notebook, error));
   }
 }
 
@@ -246,19 +280,21 @@ export async function readRunLogs(
   versionLabel: string,
 ): Promise<{ log: string; truncated: boolean; fetchedAt: number }> {
   const notebook = ownedNotebook(notebookRef, credential);
-  let error: unknown = null;
+  let live: unknown = null;
   try {
-    const live = await fetchKernelLog(credential, notebook, versionLabel);
-    if (live.trim()) return { ...logTail(live), fetchedAt: Date.now() };
+    const log = await fetchKernelLog(credential, notebook, versionLabel);
+    if (log.trim()) return { ...logTail(log), fetchedAt: Date.now() };
   } catch (issue) {
-    error = issue;
+    live = issue;
   }
   try {
     const listing = await listKernelSessionOutput(credential, notebook, versionLabel);
     if (listing.log) return { ...logTail(listing.log), fetchedAt: Date.now() };
     return { log: "", truncated: false, fetchedAt: Date.now() };
   } catch (issue) {
-    throw kaggleApiError(error ?? issue);
+    // The output listing is the better witness: the live stream is the call Kaggle is likeliest to refuse.
+    const cause = await explainRefusal(credential, notebook, issue ?? live);
+    throw kaggleApiError(cause);
   }
 }
 
@@ -277,7 +313,7 @@ export async function readRunOutputs(
     const log = listing.log ? tailOf(listing.log, OUTPUT_LOG_CHARACTERS).text : null;
     return { files, log, fetchedAt: Date.now() };
   } catch (error) {
-    throw kaggleApiError(error);
+    throw kaggleApiError(await explainRefusal(credential, notebook, error));
   }
 }
 
