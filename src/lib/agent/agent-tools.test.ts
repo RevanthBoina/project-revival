@@ -139,10 +139,10 @@ function spec(name: string) {
 }
 
 describe("Kaggle tool declarations", () => {
-  it("declares exactly the six commands the loop can dispatch", () => {
+  it("declares exactly the commands the loop can dispatch", () => {
     expect(KAGGLE_TOOL_SPECS.map((tool) => tool.function.name)).toEqual([...KAGGLE_TOOL_NAMES]);
     expect(KAGGLE_TOOL_SPECS.every((tool) => tool.type === "function")).toBe(true);
-    expect(new Set(KAGGLE_TOOL_NAMES).size).toBe(6);
+    expect(new Set(KAGGLE_TOOL_NAMES).size).toBe(KAGGLE_TOOL_SPECS.length);
   });
 
   it("describes the notebook command with the settings Kaggle accepts", () => {
@@ -552,5 +552,112 @@ describe("tool failures stay inside the conversation", () => {
       expect(outcome.content).not.toContain(KEY);
       expect(JSON.stringify(outcome.event)).not.toContain(KEY);
     }
+  });
+});
+
+/** The manifest the notebook was generated from: base64 in the source, decoded here. */
+interface DecodedManifest {
+  repository: string;
+  prompt: string;
+  params: { aspect?: string; count?: number; seconds?: number };
+}
+
+function manifestOf(code: string): DecodedManifest {
+  const encoded = code.match(/b64decode\("([^"]+)"\)/)?.[1];
+  if (!encoded) throw new Error("no manifest in the generated notebook");
+  return JSON.parse(Buffer.from(encoded, "base64").toString("utf8")) as DecodedManifest;
+}
+
+describe("starting a preset", () => {
+  it("builds the run from the registry, not from the model's imagination", async () => {
+    const { runtime, seen } = fakeRuntime();
+
+    const outcome = await runKaggleTool(
+      "kaggle_run_preset",
+      JSON.stringify({ preset: "flux.1-schnell", prompt: "a neon rooftop at night" }),
+      runtime,
+    );
+
+    expect(outcome.event.tone).toBe("success");
+    const created = seen.created[0];
+    expect(created?.accelerator).toBe("gpu");
+    expect(created?.notebookRef.startsWith("gpucalc/")).toBe(true);
+    expect(created?.code).toContain("EMPTYFACE_STAGE");
+    const manifest = manifestOf(created?.code ?? "");
+    expect(manifest.repository).toBe("black-forest-labs/FLUX.1-schnell");
+    expect(manifest.prompt).toBe("a neon rooftop at night");
+    expect(manifest.params).toEqual({ aspect: "1:1", count: 1 });
+    expect(created?.task).toEqual({
+      kind: "image",
+      preset: "flux.1-schnell",
+      prompt: "a neon rooftop at night",
+    });
+  });
+
+  it("keeps one accelerator and the preset's own task type for video", async () => {
+    const { runtime, seen } = fakeRuntime();
+
+    const outcome = await runKaggleTool(
+      "kaggle_run_preset",
+      JSON.stringify({ preset: "wan2.1-t2v-1.3b", prompt: "waves at dusk", seconds: 3 }),
+      runtime,
+    );
+
+    expect(outcome.content).toContain("Wan 2.1 T2V 1.3B");
+    const created = seen.created[0];
+    expect(created?.accelerator).toBe("gpu");
+    const manifest = manifestOf(created?.code ?? "");
+    expect(manifest.repository).toBe("Wan-AI/Wan2.1-T2V-1.3B");
+    expect(manifest.params).toEqual({ aspect: "16:9", seconds: 3 });
+    // 3 seconds at 16 fps, plus the first frame.
+    expect(created?.code).toContain("frames = 49");
+    expect(created?.task?.kind).toBe("video");
+  });
+
+  it("says a preset is experimental instead of promising a result", async () => {
+    const { runtime } = fakeRuntime();
+    const outcome = await runKaggleTool(
+      "kaggle_run_preset",
+      JSON.stringify({ preset: "flux.1-schnell", prompt: "a cat" }),
+      runtime,
+    );
+    expect(outcome.content).toContain("experimental");
+    expect(outcome.content).toContain("kaggle_get_job_status");
+  });
+
+  it("refuses a preset this build does not ship, and starts nothing", async () => {
+    const { runtime, seen } = fakeRuntime();
+    const outcome = await runKaggleTool(
+      "kaggle_run_preset",
+      JSON.stringify({ preset: "sdxl", prompt: "a cat" }),
+      runtime,
+    );
+    expect(outcome.event.tone).toBe("error");
+    expect(outcome.content).toContain("flux.1-schnell");
+    expect(seen.created).toEqual([]);
+  });
+
+  it("asks for a prompt rather than guessing one", async () => {
+    const { runtime, seen } = fakeRuntime();
+    const outcome = await runKaggleTool(
+      "kaggle_run_preset",
+      JSON.stringify({ preset: "flux.1-schnell", prompt: "   " }),
+      runtime,
+    );
+    expect(outcome.event.tone).toBe("error");
+    expect(seen.created).toEqual([]);
+  });
+
+  it("starts nothing while Kaggle is disconnected", async () => {
+    const { runtime, seen } = fakeRuntime({
+      snapshot: { connected: false, username: null, runs: [], activeRuns: 0, savedFiles: 0 },
+    });
+    const outcome = await runKaggleTool(
+      "kaggle_run_preset",
+      JSON.stringify({ preset: "flux.1-schnell", prompt: "a cat" }),
+      runtime,
+    );
+    expect(outcome.event.tone).toBe("warning");
+    expect(seen.created).toEqual([]);
   });
 });

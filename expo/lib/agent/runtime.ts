@@ -129,7 +129,9 @@ export function createKaggleAgentRuntime(store: KaggleAgentStore): KaggleToolRun
         datasetSources: request.datasetSources,
       };
       const created = await guard(() => submitKaggleRun(key, run, makeIdempotencyKey()));
-      store.saveJob(jobFromRun(run, created), run);
+      const job = jobFromRun(run, created);
+      // A preset run keeps the task it came from, so its card can name the model without asking Kaggle.
+      store.saveJob(request.task ? { ...job, task: request.task } : job, run);
       return {
         jobId: created.jobId,
         title: created.title,

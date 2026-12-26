@@ -1,6 +1,8 @@
 // Kaggle compute as the app thinks about it: notebooks, runs, files. Protocol details live on the backend
 // adapter; nothing here knows Kaggle's endpoints.
 
+import type { TaskRef } from "./tasks/contract";
+
 export const KAGGLE_SETTINGS_URL = "https://www.kaggle.com/settings/api";
 
 export type KaggleJobStatus =
@@ -58,6 +60,8 @@ export interface KaggleJob {
   log?: string | undefined;
   logFetchedAt?: number | undefined;
   outputs?: KaggleOutputFile[] | undefined;
+  /** Set when the run was started from a preset, so every screen can label it without asking Kaggle. */
+  task?: TaskRef | undefined;
   outputsFetchedAt?: number | undefined;
   cancelMessage?: string | undefined;
 }

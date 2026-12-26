@@ -11,6 +11,10 @@ import {
   type KaggleJobStatus,
 } from "../kaggle";
 
+import { findModel, MODEL_PRESETS } from "../models/registry";
+import type { TaskRef } from "../tasks/contract";
+import { buildManifest, imageParams, videoParams, type TaskParams } from "../tasks/manifest";
+import { presetNotebook } from "../tasks/runner";
 import type { KaggleAgentSnapshot } from "./prompt";
 
 export const KAGGLE_TOOL_NAMES = [
@@ -20,6 +24,7 @@ export const KAGGLE_TOOL_NAMES = [
   "kaggle_get_job_logs",
   "kaggle_list_and_download_outputs",
   "kaggle_cancel_job",
+  "kaggle_run_preset",
 ] as const;
 
 export type KaggleToolName = (typeof KAGGLE_TOOL_NAMES)[number];
@@ -51,6 +56,8 @@ export interface CreateNotebookRequest {
   internet: boolean;
   sessionTimeoutSeconds: number;
   datasetSources: string[];
+  /** Present when the run was started from a preset; the job keeps it for the task card. */
+  task?: TaskRef;
 }
 
 export interface CreatedRun {
@@ -246,6 +253,54 @@ export const KAGGLE_TOOL_SPECS: ToolSpec[] = [
           jobId: { type: "string", description: "The job id, in the form owner/notebook#vN." },
         },
         required: ["jobId"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "kaggle_run_preset",
+      description:
+        "Start an image or video from a curated model preset on the connected Kaggle account. Use this instead of writing diffusion code yourself: the app generates the notebook, its parameters, and its stage lines.",
+      parameters: {
+        type: "object",
+        properties: {
+          preset: {
+            type: "string",
+            enum: MODEL_PRESETS.map((item) => item.id),
+            description:
+              "The preset id. Both presets are experimental until a verified run exists.",
+          },
+          prompt: {
+            type: "string",
+            description: "What to make, in the person's words. One or two sentences works best.",
+          },
+          aspect: {
+            type: "string",
+            enum: ["1:1", "16:9", "9:16", "4:3", "3:4"],
+            description: "Frame shape. Images default to 1:1, videos to 16:9.",
+          },
+          count: {
+            type: "integer",
+            minimum: 1,
+            maximum: 4,
+            description: "Images to make, 1 to 4. Image presets only.",
+          },
+          seconds: {
+            type: "integer",
+            minimum: 2,
+            maximum: 5,
+            description: "Video length in seconds. Video presets only.",
+          },
+          minutes: {
+            type: "integer",
+            minimum: 1,
+            maximum: 540,
+            description: "Wall-clock limit for the run. Defaults to 30 for image, 60 for video.",
+          },
+        },
+        required: ["preset", "prompt"],
         additionalProperties: false,
       },
     },
@@ -601,6 +656,104 @@ async function listAndDownload(
   };
 }
 
+/**
+ * Starts a curated preset. The notebook, its parameters and its stage lines all come from the registry and the
+ * task modules, so the agent cannot invent a model or a parameter the run form does not offer.
+ */
+/** `2 images` or `5s`, whichever the manifest holds. */
+function describeTaskParams(params: TaskParams): string {
+  return "count" in params ? `${params.count} image(s)` : `${params.seconds}s`;
+}
+
+async function runPreset(
+  runtime: KaggleToolRuntime,
+  record: Record<string, unknown>,
+): Promise<ToolOutcome> {
+  const presetId = stringArg(record, "preset")?.trim() ?? "";
+  const preset = findModel(presetId);
+  if (!preset) {
+    return {
+      content: `"${presetId}" is not a preset this build can run. Available: ${MODEL_PRESETS.map(
+        (item) => item.id,
+      ).join(", ")}.`,
+      event: { tone: "error", title: "Unknown preset", detail: presetId || "none given" },
+    };
+  }
+
+  const prompt = stringArg(record, "prompt")?.trim() ?? "";
+  if (!prompt) {
+    return {
+      content: "prompt is required: say what the image or video should show.",
+      event: { tone: "error", title: "No prompt", detail: "The preset needs a description." },
+    };
+  }
+
+  const manifest = buildManifest({
+    task: preset.taskType,
+    preset: preset.id,
+    repository: preset.repository,
+    prompt,
+    params:
+      preset.taskType === "image"
+        ? imageParams(numberArg(record, "count") ?? 1, record["aspect"])
+        : videoParams(numberArg(record, "seconds") ?? 5, record["aspect"]),
+  });
+  if (!manifest) {
+    return {
+      content: "That request could not be turned into a run: the prompt or preset was unreadable.",
+      event: { tone: "error", title: "Nothing to run" },
+    };
+  }
+
+  const snapshot = await runtime.snapshot();
+  if (!snapshot.connected || !snapshot.username) {
+    return {
+      content:
+        "Kaggle compute is not connected, so nothing was started. Ask the person to connect it in Profile → Kaggle compute.",
+      event: {
+        tone: "warning",
+        title: "Kaggle not connected",
+        detail: "Nothing was started.",
+        href: "/kaggle",
+      },
+    };
+  }
+
+  const defaultMinutes = preset.taskType === "image" ? 30 : 60;
+  const minutes = clamp(numberArg(record, "minutes") ?? defaultMinutes, 1, 540);
+  const title = `${preset.label} · ${prompt}`.slice(0, 100);
+  const task: TaskRef = { kind: preset.taskType, preset: preset.id, prompt };
+
+  const created = await runtime.createAndRun({
+    notebookRef: `${snapshot.username}/${slugForTitle(`${preset.id}-${Date.now().toString(36)}`.slice(0, 60))}`,
+    title,
+    code: presetNotebook(manifest),
+    language: "python",
+    kernelType: "script",
+    accelerator: preset.accelerator,
+    internet: true,
+    sessionTimeoutSeconds: minutes * 60,
+    datasetSources: [],
+    task,
+  });
+
+  const status = statusLabel(created.status).label.toLowerCase();
+  return {
+    content: [
+      `Started ${preset.label} (${preset.taskType}) on Kaggle as ${created.jobId}; it is ${status}.`,
+      `The preset is ${preset.status}: no run of it has been checked end to end from this app yet, so treat the`,
+      "output as a first attempt and read the log if it fails.",
+      "Follow it with kaggle_get_job_status, then kaggle_get_job_logs; do not paste the log into the chat.",
+    ].join(" "),
+    event: {
+      tone: created.duplicate ? "warning" : "success",
+      title: created.duplicate ? `${preset.label} was already running` : `${preset.label} started`,
+      detail: `${preset.taskType} · ${describeTaskParams(manifest.params)} · ${status}`,
+      href: `/kaggle-job?jobId=${encodeURIComponent(created.jobId)}`,
+    },
+  };
+}
+
 async function cancelJob(
   runtime: KaggleToolRuntime,
   record: Record<string, unknown>,
@@ -665,6 +818,8 @@ export async function runKaggleTool(
         return await listAndDownload(runtime, args.value);
       case "kaggle_cancel_job":
         return await cancelJob(runtime, args.value);
+      case "kaggle_run_preset":
+        return await runPreset(runtime, args.value);
       default:
         return {
           content: `There is no command called "${name}". Available commands: ${KAGGLE_TOOL_NAMES.join(", ")}.`,

@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SignInNotice } from "@/components/kaggle/SignInNotice";
 import { StatusPill } from "@/components/kaggle/StatusPill";
+import { TaskCard } from "@/components/kaggle/TaskCard";
 import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
@@ -332,6 +333,8 @@ export default function KaggleJobScreen() {
             <Text className="text-sm font-semibold text-primary">Open on Kaggle</Text>
           </Pressable>
         </View>
+
+        <TaskCard job={job} />
 
         {!signedIn ? (
           <SignInNotice

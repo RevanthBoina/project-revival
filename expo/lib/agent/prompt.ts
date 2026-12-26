@@ -1,6 +1,7 @@
 // What the model is told about the person it is helping and about Kaggle compute. Pure text: the snapshot this
 // reads holds only what the person already sees on their own screens, so no credential can reach the prompt.
 import { isActiveStatus, relativeTime, statusLabel, type KaggleJobStatus } from "../kaggle";
+import { MODEL_PRESETS } from "../models/registry";
 
 /** One run as the prompt describes it. Deliberately narrow: no logs, no URLs, no credential. */
 export interface KaggleRunSummary {
@@ -109,6 +110,14 @@ export function buildKaggleContext(snapshot: KaggleAgentSnapshot, now = Date.now
   lines.push(
     "Kaggle can stop a run only when it exposes a session id for it; when the cancel tool reports it has none, point",
     "the person at the notebook page instead of insisting.",
+  );
+  const presets = MODEL_PRESETS.map(
+    (preset) => `${preset.label} (${preset.id}, ${preset.taskType}, ${preset.status})`,
+  ).join("; ");
+  lines.push(
+    `For images and videos, use the kaggle_run_preset tool instead of writing diffusion code: this build ships ${presets}.`,
+    "Say plainly that a preset is experimental until a verified run exists, and read the log if it fails rather than",
+    "claiming a result the run did not produce.",
   );
   lines.push(
     "Never ask for a Kaggle token, key, or password: the app already holds it, and it must never appear in your",
