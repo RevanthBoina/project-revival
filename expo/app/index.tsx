@@ -8,7 +8,7 @@ import { useEmptyFaceState } from "@/lib/app-state";
 export default function IntroductionScreen() {
   const { ready, state, completeIntroduction } = useEmptyFaceState();
 
-  if (ready && state.introductionComplete) return <Redirect href="/(tabs)" />;
+  if (ready && state.introductionComplete) return <Redirect href="/(shell)" />;
 
   return (
     <View className="flex-1 items-center justify-center bg-background px-6">
