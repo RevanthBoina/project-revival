@@ -22,6 +22,13 @@ import {
   type MessageStatus,
 } from "./conversation";
 import { sanitizePins, togglePin } from "./pins";
+import {
+  createProject,
+  deleteProject,
+  renameProject,
+  sanitizeProjects,
+  type Project,
+} from "./projects";
 import { fetchKaggleStatus } from "./kaggle-api";
 import { readKaggleCredential } from "./kaggle-credential";
 import {
@@ -66,6 +73,8 @@ export interface AppState {
   conversations: Conversation[];
   /** Conversations the person pinned in the sidebar, in the order they pinned them. */
   pinnedConversationIds: string[];
+  /** This device's projects; chats point at one through `Conversation.projectId`. Never uploaded. */
+  projects: Project[];
   /** The account whose chats this device holds; null while chats belong to no account. */
   syncedUserId: string | null;
   kaggle: KaggleState;
@@ -84,10 +93,18 @@ interface AppStateContextValue {
   state: AppState;
   completeIntroduction(): void;
   setAppearanceMode(mode: AppearanceMode): void;
-  createConversation(): Conversation;
+  /** `projectId` files the new chat under a project; omitted, it joins the plain history. */
+  createConversation(projectId?: string): Conversation;
   selectConversation(id: string): void;
   /** Adds or removes one conversation from the sidebar's pinned shortlist. */
   togglePinnedConversation(id: string): void;
+  /** Creates a project and returns it, so a caller can open it in one step. */
+  addProject(name: string): Project;
+  renameProject(id: string, name: string): void;
+  /** Removes the project only: its chats stay, back in the plain history. */
+  deleteProject(id: string): void;
+  /** Files one chat under a project, or back into the plain history with `null`. */
+  setConversationProject(conversationId: string, projectId: string | null): void;
   startTurn(prompt: string): {
     conversationId: string;
     assistantId: string;
@@ -121,6 +138,7 @@ const initialState: AppState = {
   activeConversationId: null,
   conversations: [],
   pinnedConversationIds: [],
+  projects: [],
   syncedUserId: null,
   kaggle: { account: null, jobs: [], artifacts: [], lastRun: null },
 };
@@ -167,6 +185,7 @@ function parseSavedState(raw: string): AppState {
         : null,
     conversations,
     pinnedConversationIds,
+    projects: sanitizeProjects((value as Partial<AppState>).projects),
     syncedUserId: typeof value.syncedUserId === "string" ? value.syncedUserId : null,
   };
 }
@@ -373,23 +392,27 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
     [persist],
   );
 
-  const createConversation = useCallback(() => {
-    const now = Date.now();
-    const conversation: Conversation = {
-      id: makeLocalId(),
-      title: "New chat",
-      createdAt: now,
-      updatedAt: now,
-      messages: [],
-    };
-    const current = stateRef.current;
-    persist({
-      ...current,
-      activeConversationId: conversation.id,
-      conversations: [conversation, ...current.conversations],
-    });
-    return conversation;
-  }, [persist]);
+  const createConversation = useCallback(
+    (projectId?: string) => {
+      const now = Date.now();
+      const conversation: Conversation = {
+        id: makeLocalId(),
+        title: "New chat",
+        createdAt: now,
+        updatedAt: now,
+        messages: [],
+        ...(projectId ? { projectId } : {}),
+      };
+      const current = stateRef.current;
+      persist({
+        ...current,
+        activeConversationId: conversation.id,
+        conversations: [conversation, ...current.conversations],
+      });
+      return conversation;
+    },
+    [persist],
+  );
 
   const selectConversation = useCallback(
     (id: string) => {
@@ -407,6 +430,59 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
       persist({
         ...current,
         pinnedConversationIds: togglePin(current.pinnedConversationIds, id),
+      });
+    },
+    [persist],
+  );
+
+  const addProject = useCallback(
+    (name: string) => {
+      const project = createProject(name);
+      const current = stateRef.current;
+      persist({ ...current, projects: [project, ...current.projects] });
+      return project;
+    },
+    [persist],
+  );
+
+  const renameProjectById = useCallback(
+    (id: string, name: string) => {
+      const current = stateRef.current;
+      if (!current.projects.some((project) => project.id === id)) return;
+      persist({ ...current, projects: renameProject(current.projects, id, name) });
+    },
+    [persist],
+  );
+
+  const deleteProjectById = useCallback(
+    (id: string) => {
+      const current = stateRef.current;
+      if (!current.projects.some((project) => project.id === id)) return;
+      persist({
+        ...current,
+        projects: deleteProject(current.projects, id),
+        // Its chats stay; they simply stop pointing at a project that is gone.
+        conversations: current.conversations.map((conversation) =>
+          conversation.projectId === id ? { ...conversation, projectId: undefined } : conversation,
+        ),
+      });
+    },
+    [persist],
+  );
+
+  const setConversationProject = useCallback(
+    (conversationId: string, projectId: string | null) => {
+      const current = stateRef.current;
+      const project = projectId ? current.projects.find((item) => item.id === projectId) : null;
+      if (projectId && !project) return;
+      if (!current.conversations.some((item) => item.id === conversationId)) return;
+      persist({
+        ...current,
+        conversations: current.conversations.map((conversation) =>
+          conversation.id === conversationId
+            ? { ...conversation, projectId: project ? project.id : undefined }
+            : conversation,
+        ),
       });
     },
     [persist],
@@ -638,6 +714,10 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
       createConversation,
       selectConversation,
       togglePinnedConversation,
+      addProject,
+      renameProject: renameProjectById,
+      deleteProject: deleteProjectById,
+      setConversationProject,
       startTurn,
       updateAssistant,
       setProvider,
@@ -661,6 +741,10 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
       createConversation,
       selectConversation,
       togglePinnedConversation,
+      addProject,
+      renameProjectById,
+      deleteProjectById,
+      setConversationProject,
       startTurn,
       updateAssistant,
       setProvider,

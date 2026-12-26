@@ -72,7 +72,7 @@ export default function ProviderScreen() {
     <KeyboardAvoidingView className="flex-1 bg-background" behavior={Platform.OS === "ios" ? "padding" : "height"}>
       <View className="flex-1 bg-background">
         <View style={{ paddingTop: insets.top }} className="flex-row items-center gap-2 px-3 pb-3">
-          <Pressable accessibilityRole="button" accessibilityLabel="Back to profile" className="min-h-[44px] min-w-[44px] items-center justify-center" onPress={() => router.back()}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Back to settings" className="min-h-[44px] min-w-[44px] items-center justify-center" onPress={() => router.back()}>
             <SymbolView name={{ ios: "chevron.left", android: "arrow_back", web: "arrow_back" }} size={22} tintColor={colors.foreground} />
           </Pressable>
           <Text accessibilityRole="header" className="flex-1 text-[22px] font-semibold">Chat provider</Text>

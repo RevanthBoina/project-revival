@@ -46,6 +46,8 @@ export interface Conversation {
   createdAt: number;
   updatedAt: number;
   messages: ChatMessage[];
+  /** The project this chat is filed under on this device; absent for chats in the plain history. */
+  projectId?: string | undefined;
 }
 
 export function titleForPrompt(prompt: string): string {

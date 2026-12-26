@@ -3,7 +3,14 @@
 import { router } from "expo-router";
 import { SymbolView, type AndroidSymbol, type SFSymbol } from "expo-symbols";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Modal, Pressable, ScrollView, View, useWindowDimensions } from "react-native";
+import {
+  Animated,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { EmptyFaceMark } from "@/components/EmptyFaceMark";
@@ -15,6 +22,7 @@ import { symbolProps } from "@/lib/symbols";
 import { useThemeColors } from "@/lib/theme";
 
 import { useSidebar } from "./SidebarProvider";
+import { useSidebarDismiss } from "./use-sidebar-dismiss";
 
 const PANEL_MAX_WIDTH = 320;
 
@@ -170,6 +178,8 @@ export function EmptyFaceSidebar() {
     }).start();
   }, [isOpen, slide]);
 
+  useSidebarDismiss(isOpen, close);
+
   const pinned = useMemo(
     () => pinnedConversations(state.conversations, state.pinnedConversationIds),
     [state.conversations, state.pinnedConversationIds],
@@ -187,7 +197,18 @@ export function EmptyFaceSidebar() {
       job.status === "queued" || job.status === "running" || job.status === "cancelRequested",
   );
 
-  const go = (path: "/" | "/kaggle" | "/library" | "/profile" | "/account") => {
+  const go = (
+    path:
+      | "/"
+      | "/search"
+      | "/projects"
+      | "/compute"
+      | "/plugins"
+      | "/library"
+      | "/models"
+      | "/settings"
+      | "/account",
+  ) => {
     close();
     router.navigate(path);
   };
@@ -211,11 +232,31 @@ export function EmptyFaceSidebar() {
       },
     },
     {
+      key: "search",
+      label: "Search",
+      icon: "magnifyingglass",
+      onPress: () => go("/search"),
+    },
+    {
+      key: "projects",
+      label: "Projects",
+      icon: "folder",
+      android: "folder",
+      onPress: () => go("/projects"),
+    },
+    {
       key: "compute",
       label: "Compute",
       icon: "cpu",
       android: "memory",
-      onPress: () => go("/kaggle"),
+      onPress: () => go("/compute"),
+    },
+    {
+      key: "plugins",
+      label: "Plugins",
+      icon: "puzzlepiece",
+      android: "extension",
+      onPress: () => go("/plugins"),
     },
     {
       key: "library",
@@ -224,23 +265,33 @@ export function EmptyFaceSidebar() {
       android: "inventory_2",
       onPress: () => go("/library"),
     },
+    {
+      key: "models",
+      label: "Models",
+      icon: "cube",
+      android: "deployed_code",
+      onPress: () => go("/models"),
+    },
   ];
 
   const accountName =
     accountEmail ?? (state.kaggle.account ? `@${state.kaggle.account.username}` : "This device");
 
+  if (!isOpen) return null;
+
   return (
-    <Modal
-      transparent
-      visible={isOpen}
-      animationType="fade"
-      onRequestClose={close}
-      statusBarTranslucent
+    // A sibling overlay painted after the navigator, not a modal: a modal's own window can end up beneath the
+    // screens it is meant to cover, which is exactly what a drawer must not do.
+    <View
+      style={[StyleSheet.absoluteFill, { zIndex: 100, elevation: 24 }]}
+      accessibilityViewIsModal
     >
-      <View className="flex-1 flex-row" accessibilityViewIsModal>
+      <View className="flex-1 flex-row">
         <Animated.View
           style={{
             width: panelWidth,
+            // An explicit surface colour keeps the panel opaque whatever platform resolves the class to.
+            backgroundColor: colors.background,
             paddingTop: insets.top,
             paddingBottom: insets.bottom,
             transform: [
@@ -382,7 +433,7 @@ export function EmptyFaceSidebar() {
               accessibilityRole="button"
               accessibilityLabel="Open settings"
               className="min-h-[44px] flex-row items-center gap-3 rounded-control px-2 active:bg-secondary"
-              onPress={() => go("/profile")}
+              onPress={() => go("/settings")}
             >
               <SymbolView
                 {...symbolProps("gearshape")}
@@ -406,6 +457,6 @@ export function EmptyFaceSidebar() {
           onPress={close}
         />
       </View>
-    </Modal>
+    </View>
   );
 }

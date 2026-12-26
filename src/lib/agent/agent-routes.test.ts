@@ -101,9 +101,11 @@ describe("links the sidebar puts in front of everyone", () => {
       path.join(APP_DIR, "../components/navigation/EmptyFaceSidebar.tsx"),
       "utf8",
     );
-    const targets = [...source.matchAll(/router\.(?:navigate|push)\(`?"([^"`$]+)"/g)].map(
-      (match) => match[1] ?? "",
-    );
+    // Both shapes the drawer navigates with: `router.navigate("…")` and the `go("…")` helper for destinations.
+    const targets = [
+      ...source.matchAll(/router\.(?:navigate|push)\(`?"([^"`$]+)"/g),
+      ...source.matchAll(/\bgo\("([^"$]+)"\)/g),
+    ].map((match) => match[1] ?? "");
 
     expect(targets.length).toBeGreaterThan(0);
     const routes = routePaths();
