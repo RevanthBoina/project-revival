@@ -223,3 +223,32 @@ Still deferred: the composer (Phase 3), presets as runnable tasks and task stage
 filters (Phase 5), training (Phase 6). A project shows its chats only — linking a run to the chat that started it
 arrives with the task contract.
 
+## 9. Phase 3 — the compact composer
+
+`components/chat/Composer.tsx` replaces the old three-row input block on Home: one line of message (44 dp, growing
+to about three lines before it scrolls), a send arrow, and one row of chips — a total of roughly 80 dp against the
+old block's ~130 dp. `components/chat/QueueStrip.tsx` sits above it and appears only while a run is queued or
+running; it opens Compute.
+
+- `lib/composer.ts` holds `ComposerSettings` (`mode`, `modelId`, `null` = Auto), `sanitizeComposerSettings`,
+  `describeForAgent`, and the per-chat drafts. Tested in `src/lib/shell/composer.test.ts`.
+- Home stores a draft per chat (`AppState.drafts`, keyed by conversation id with `new` before a chat exists): it is
+  written 600 ms after typing stops, immediately on send, when the chat changes, and when Home unmounts.
+- `AppState.composer` keeps the chosen model across launches; the next request uses it
+  (`modelId: composer.modelId ?? provider.modelId`) and the choice is appended to the system prompt through
+  `buildComposedPrompt` — only when it differs from the default, so the prompt never restates the obvious.
+- `components/chat/PickerSheet.tsx` is the small bottom sheet the chips open: scrim, slide-up card, Android Back
+  and the ✕ close it before anything else. The model chip opens it with `Auto`, the provider's model, and
+  `Manage models` → the Models screen.
+- The empty conversation now reads `How can I help you today?`.
+
+Deliberately absent, with reasons rather than placeholders:
+
+- **Mode chip (Chat / Image / Video).** Only Chat can run today; Image and Video arrive with their presets in
+  Phase 4. A one-option chip would be a control that changes nothing.
+- **Thinking chip.** `chat-api.ts` sends no reasoning-effort parameter, so there is nothing to choose.
+- **`+` sheet.** The chat request is text-only: a photo or file attached in v1 could not reach the model, and an
+  attachment that silently does nothing is worse than no button. It lands with the task contract in Phase 4.
+- **Queue sheet.** Runs are not linked to the chat that started them yet, so the strip opens Compute instead of
+  pretending to group a queue by conversation.
+

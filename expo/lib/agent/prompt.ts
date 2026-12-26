@@ -139,6 +139,19 @@ export function buildKaggleContext(snapshot: KaggleAgentSnapshot, now = Date.now
   return lines.join("\n");
 }
 
+/**
+ * The full system prompt for a turn: who the assistant is, what it may do right now, and — when the composer
+ * carries a choice that is not the default — what the person asked for on this message.
+ */
+export function buildComposedPrompt(
+  snapshot: KaggleAgentSnapshot,
+  choice: string,
+  now = Date.now(),
+): string {
+  const base = buildSystemPrompt(snapshot, now);
+  return choice ? `${base}\n\n${choice}` : base;
+}
+
 /** The full system prompt for a turn: who the assistant is, plus what it may do right now. */
 export function buildSystemPrompt(snapshot: KaggleAgentSnapshot, now = Date.now()): string {
   return `${EMPTYFACE_BASE_PROMPT}\n\n${buildKaggleContext(snapshot, now)}`;

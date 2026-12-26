@@ -2,7 +2,7 @@
 // Rows lead to screens that exist — a destination appears here when its screen lands, never before.
 import { router } from "expo-router";
 import { SymbolView, type AndroidSymbol, type SFSymbol } from "expo-symbols";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   Animated,
   Pressable,
@@ -13,7 +13,6 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { EmptyFaceMark } from "@/components/EmptyFaceMark";
 import { Text } from "@/components/ui/Text";
 import { useEmptyFaceState } from "@/lib/app-state";
 import type { Conversation } from "@/lib/conversation";
@@ -25,6 +24,8 @@ import { useSidebar } from "./SidebarProvider";
 import { useSidebarDismiss } from "./use-sidebar-dismiss";
 
 const PANEL_MAX_WIDTH = 320;
+/** Share of the screen the drawer takes; the rest shows the screen it was opened over. */
+const PANEL_WIDTH_SHARE = 0.8;
 
 interface Row {
   key: string;
@@ -41,105 +42,69 @@ function Row({ row }: { row: Row }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={row.label}
-      className="min-h-[44px] flex-row items-center gap-3 rounded-control px-3 active:bg-secondary"
+      accessibilityHint="Opens full screen"
+      className="min-h-[48px] flex-row items-center gap-3 rounded-control px-3 active:bg-secondary"
       onPress={row.onPress}
     >
       <SymbolView
         {...symbolProps(row.icon, { android: row.android })}
-        size={19}
-        tintColor={colors.mutedForeground}
+        size={20}
+        tintColor={colors.foreground}
       />
       <Text className="flex-1 text-[15px] text-foreground">{row.label}</Text>
+      <SymbolView {...symbolProps("chevron.right")} size={14} tintColor={colors.mutedForeground} />
     </Pressable>
   );
 }
 
-function SectionHeading({
-  label,
-  icon,
-  expanded,
-  onToggle,
-  onAction,
-  actionLabel,
-}: {
-  label: string;
-  icon: SFSymbol;
-  expanded: boolean;
-  onToggle(): void;
-  onAction?: () => void;
-  actionLabel?: string;
-}) {
-  const colors = useThemeColors();
+/** A plain section label, the way the drawer the reference shows groups its list. */
+function SectionLabel({ label }: { label: string }) {
   return (
-    <View className="mt-4 flex-row items-center">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        accessibilityLabel={`${expanded ? "Collapse" : "Expand"} ${label}`}
-        className="min-h-[36px] flex-1 flex-row items-center gap-2 px-3 active:opacity-65"
-        onPress={onToggle}
-      >
-        <SymbolView {...symbolProps(icon)} size={13} tintColor={colors.mutedForeground} />
-        <Text className="flex-1 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
-          {label}
-        </Text>
-        <SymbolView
-          {...symbolProps(expanded ? "chevron.up" : "chevron.down")}
-          size={12}
-          tintColor={colors.mutedForeground}
-        />
-      </Pressable>
-      {onAction ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={actionLabel ?? label}
-          className="min-h-[36px] min-w-[36px] items-center justify-center active:opacity-65"
-          onPress={onAction}
-        >
-          <SymbolView
-            {...symbolProps("line.3.horizontal.decrease", { android: "filter_list" })}
-            size={15}
-            tintColor={colors.mutedForeground}
-          />
-        </Pressable>
-      ) : null}
-    </View>
+    <Text className="px-3 pb-1 pt-4 text-[15px] text-foreground">{label}</Text>
   );
 }
 
 function ConversationRow({
   conversation,
   pinned,
+  active,
   onOpen,
   onTogglePin,
 }: {
   conversation: Conversation;
   pinned: boolean;
+  active: boolean;
   onOpen(): void;
   onTogglePin(): void;
 }) {
   const colors = useThemeColors();
   return (
-    <View className="flex-row items-center">
+    <View
+      className={`flex-row items-center rounded-full ${active ? "bg-secondary" : ""}`}
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Open ${conversation.title}`}
-        className="min-h-[40px] flex-1 justify-center rounded-control px-3 active:bg-secondary"
+        accessibilityState={{ selected: active }}
+        className="min-h-[44px] flex-1 justify-center rounded-full px-3 active:bg-secondary"
         onPress={onOpen}
       >
-        <Text className="text-[14px] text-foreground" numberOfLines={1}>
+        <Text
+          className={`text-[15px] ${active ? "font-medium text-primary" : "text-foreground"}`}
+          numberOfLines={1}
+        >
           {conversation.title}
         </Text>
       </Pressable>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={pinned ? `Unpin ${conversation.title}` : `Pin ${conversation.title}`}
-        className="min-h-[40px] min-w-[36px] items-center justify-center active:opacity-65"
+        className="min-h-[44px] min-w-[40px] items-center justify-center active:opacity-65"
         onPress={onTogglePin}
       >
         <SymbolView
           {...symbolProps(pinned ? "pin.fill" : "pin")}
-          size={14}
+          size={16}
           tintColor={pinned ? colors.primary : colors.mutedForeground}
         />
       </Pressable>
@@ -161,10 +126,8 @@ export function EmptyFaceSidebar() {
     togglePinnedConversation,
   } = useEmptyFaceState();
 
-  const [pinnedOpen, setPinnedOpen] = useState(true);
-  const [historyOpen, setHistoryOpen] = useState(true);
   const slide = useRef(new Animated.Value(-1)).current;
-  const panelWidth = Math.min(PANEL_MAX_WIDTH, Math.round(width * 0.85));
+  const panelWidth = Math.min(PANEL_MAX_WIDTH, Math.round(width * PANEL_WIDTH_SHARE));
 
   useEffect(() => {
     if (!isOpen) {
@@ -213,6 +176,8 @@ export function EmptyFaceSidebar() {
     router.navigate(path);
   };
 
+  const openSearch = () => go("/search");
+
   const openConversation = (id: string) => {
     selectConversation(id);
     close();
@@ -222,7 +187,7 @@ export function EmptyFaceSidebar() {
   const rows: Row[] = [
     {
       key: "new",
-      label: "New Chat",
+      label: "New chat",
       icon: "square.and.pencil",
       android: "edit_square",
       onPress: () => {
@@ -305,18 +270,29 @@ export function EmptyFaceSidebar() {
           }}
           className="h-full bg-background"
         >
-          <View className="flex-row items-center gap-2 px-4 pb-2 pt-1">
-            <EmptyFaceMark size={22} />
-            <Text accessibilityRole="header" className="flex-1 text-[17px] font-semibold">
-              EmptyFace
-            </Text>
+          {/* A shortlist, never a full screen: every row here opens a screen of its own. */}
+          <View className="flex-row items-center gap-1 px-3 pb-1 pt-2">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Search for chats"
+              accessibilityHint="Opens search full screen"
+              className="min-h-[44px] flex-1 flex-row items-center gap-2 rounded-full bg-secondary px-3 active:opacity-80"
+              onPress={openSearch}
+            >
+              <SymbolView
+                {...symbolProps("magnifyingglass")}
+                size={17}
+                tintColor={colors.mutedForeground}
+              />
+              <Text className="text-[15px] text-muted-foreground">Search for chats</Text>
+            </Pressable>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Close menu"
-              className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-65"
+              className="min-h-[44px] min-w-[40px] items-center justify-center active:opacity-65"
               onPress={close}
             >
-              <SymbolView {...symbolProps("xmark")} size={18} tintColor={colors.mutedForeground} />
+              <SymbolView {...symbolProps("xmark")} size={17} tintColor={colors.mutedForeground} />
             </Pressable>
           </View>
 
@@ -331,43 +307,16 @@ export function EmptyFaceSidebar() {
               ))}
             </View>
 
-            {pinned.length > 0 ? (
+            {activeJobs.length > 0 ? (
               <>
-                <SectionHeading
-                  label="Pinned"
-                  icon="pin"
-                  expanded={pinnedOpen}
-                  onToggle={() => setPinnedOpen((value) => !value)}
-                />
-                {pinnedOpen
-                  ? pinned.map((conversation) => (
-                      <ConversationRow
-                        key={conversation.id}
-                        conversation={conversation}
-                        pinned
-                        onOpen={() => openConversation(conversation.id)}
-                        onTogglePin={() => togglePinnedConversation(conversation.id)}
-                      />
-                    ))
-                  : null}
-              </>
-            ) : null}
-
-            <SectionHeading
-              label="Chats & Tasks"
-              icon="clock"
-              expanded={historyOpen}
-              onToggle={() => setHistoryOpen((value) => !value)}
-            />
-
-            {historyOpen ? (
-              <>
+                <Text className="px-3 pb-1 pt-4 text-[15px] text-foreground">Running</Text>
                 {activeJobs.map((job) => (
                   <Pressable
                     key={job.jobId}
                     accessibilityRole="button"
                     accessibilityLabel={`Open run ${job.title || job.notebookRef}`}
-                    className="min-h-[40px] flex-row items-center gap-2 rounded-control px-3 active:bg-secondary"
+                    accessibilityHint="Opens the run full screen"
+                    className="min-h-[44px] flex-row items-center gap-2 rounded-full px-3 active:bg-secondary"
                     onPress={() => {
                       close();
                       router.push(`/kaggle-job?jobId=${encodeURIComponent(job.jobId)}`);
@@ -375,10 +324,10 @@ export function EmptyFaceSidebar() {
                   >
                     <SymbolView
                       {...symbolProps("shippingbox")}
-                      size={14}
+                      size={15}
                       tintColor={colors.primary}
                     />
-                    <Text className="flex-1 text-[14px] text-foreground" numberOfLines={1}>
+                    <Text className="flex-1 text-[15px] text-foreground" numberOfLines={1}>
                       {job.title || job.notebookRef}
                     </Text>
                     <Text className="text-[12px] text-muted-foreground">
@@ -386,31 +335,45 @@ export function EmptyFaceSidebar() {
                     </Text>
                   </Pressable>
                 ))}
-
-                {ready && sections.length === 0 && activeJobs.length === 0 ? (
-                  <Text className="px-3 py-2 text-[13px] leading-5 text-muted-foreground">
-                    Chats you start appear here.
-                  </Text>
-                ) : null}
-
-                {sections.map((section) => (
-                  <View key={section.key} className="mt-1">
-                    <Text className="px-3 py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                      {section.label}
-                    </Text>
-                    {section.items.map((conversation) => (
-                      <ConversationRow
-                        key={conversation.id}
-                        conversation={conversation}
-                        pinned={false}
-                        onOpen={() => openConversation(conversation.id)}
-                        onTogglePin={() => togglePinnedConversation(conversation.id)}
-                      />
-                    ))}
-                  </View>
-                ))}
               </>
             ) : null}
+
+            <Text className="px-3 pb-1 pt-4 text-[15px] text-foreground">Chats</Text>
+
+            {ready && pinned.length === 0 && sections.length === 0 ? (
+              <Text className="px-3 py-1 text-[13px] leading-5 text-muted-foreground">
+                Chats you start appear here.
+              </Text>
+            ) : null}
+
+            {pinned.map((conversation) => (
+              <ConversationRow
+                key={conversation.id}
+                conversation={conversation}
+                pinned
+                active={conversation.id === state.activeConversationId}
+                onOpen={() => openConversation(conversation.id)}
+                onTogglePin={() => togglePinnedConversation(conversation.id)}
+              />
+            ))}
+
+            {sections.map((section) => (
+              <View key={section.key}>
+                <Text className="px-3 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                  {section.label}
+                </Text>
+                {section.items.map((conversation) => (
+                  <ConversationRow
+                    key={conversation.id}
+                    conversation={conversation}
+                    pinned={false}
+                    active={conversation.id === state.activeConversationId}
+                    onOpen={() => openConversation(conversation.id)}
+                    onTogglePin={() => togglePinnedConversation(conversation.id)}
+                  />
+                ))}
+              </View>
+            ))}
           </ScrollView>
 
           <View className="border-t border-border px-3 pb-2 pt-2">

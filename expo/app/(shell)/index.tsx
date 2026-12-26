@@ -3,28 +3,30 @@ import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FlatList,
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  TextInput,
   View,
   type ListRenderItemInfo,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { EmptyFaceMark } from "@/components/EmptyFaceMark";
+import { Composer } from "@/components/chat/Composer";
+import { PickerSheet } from "@/components/chat/PickerSheet";
+import { QueueStrip } from "@/components/chat/QueueStrip";
 import { AppBar } from "@/components/navigation/AppBar";
 import { Text } from "@/components/ui/Text";
-import { buildSystemPrompt, kaggleSnapshotOf } from "@/lib/agent/prompt";
+import { buildComposedPrompt, kaggleSnapshotOf } from "@/lib/agent/prompt";
 import { createKaggleAgentRuntime } from "@/lib/agent/runtime";
 import { runAgentTurn } from "@/lib/agent/turn";
 import type { AgentEvent } from "@/lib/agent/tools";
 import { useEmptyFaceState } from "@/lib/app-state";
 import { useComposerClearance } from "@/lib/layout";
 import { ChatConnectionError, streamCompletion } from "@/lib/chat-api";
+import { describeForAgent, draftFor, NEW_CHAT_DRAFT_KEY } from "@/lib/composer";
 import { makeChatEvent, type ChatEvent, type ChatMessage } from "@/lib/conversation";
-import { isActiveStatus } from "@/lib/kaggle";
+import { summarizeCompute } from "@/lib/compute-summary";
 import { readProviderKey } from "@/lib/secure-provider-key";
 import { symbolProps } from "@/lib/symbols";
 import { useThemeColors } from "@/lib/theme";
@@ -56,26 +58,67 @@ export default function ChatScreen() {
     updateKaggleJob,
     applyKaggleStatus,
     addKaggleArtifacts,
+    setComposerSettings,
+    saveDraft,
   } = useEmptyFaceState();
-  const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendIssue, setSendIssue] = useState<string | null>(null);
   const [working, setWorking] = useState<string | null>(null);
+  const [modelPicker, setModelPicker] = useState(false);
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const conversation =
     state.conversations.find((item) => item.id === state.activeConversationId) ?? null;
   const messages = conversation?.messages ?? [];
+
+  // The draft follows the chat: leaving one keeps its text, and the sidebar closing over it changes nothing.
+  const draftKey = conversation?.id ?? NEW_CHAT_DRAFT_KEY;
+  const [draft, setDraft] = useState(() => draftFor(state.drafts, draftKey));
+  const draftsRef = useRef(state.drafts);
+  draftsRef.current = state.drafts;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const draftKeyRef = useRef(draftKey);
+  const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (draftKeyRef.current === draftKey) return;
+    if (draftTimer.current) clearTimeout(draftTimer.current);
+    saveDraft(draftKeyRef.current, draftRef.current);
+    draftKeyRef.current = draftKey;
+    setDraft(draftFor(draftsRef.current, draftKey));
+  }, [draftKey, saveDraft]);
+
+  const changeDraft = (text: string) => {
+    setDraft(text);
+    if (draftTimer.current) clearTimeout(draftTimer.current);
+    draftTimer.current = setTimeout(() => saveDraft(draftKeyRef.current, text), 600);
+  };
+
+  // Leaving Home for another screen keeps whatever was typed, not just what the debounce reached.
+  useEffect(() => {
+    return () => {
+      if (draftTimer.current) clearTimeout(draftTimer.current);
+      saveDraft(draftKeyRef.current, draftRef.current);
+    };
+  }, [saveDraft]);
+
   const lastMessageId = messages[messages.length - 1]?.id;
   const canSend = ready && !!state.provider && !!draft.trim() && !sending;
   const kaggle = state.kaggle;
-  const activeRuns = kaggle.jobs.filter((job) => isActiveStatus(job.status)).length;
+  const composer = state.composer;
+  const providerModelId = state.provider?.modelId ?? null;
+  const compute = useMemo(() => summarizeCompute(kaggle.jobs), [kaggle.jobs]);
 
   // The agent reads the live Kaggle state through this ref, so a run it starts is visible to the next command.
   const kaggleRef = useRef(kaggle);
   kaggleRef.current = kaggle;
 
   const snapshot = useMemo(() => kaggleSnapshotOf(kaggle), [kaggle]);
-  const systemPrompt = useMemo(() => buildSystemPrompt(snapshot), [snapshot]);
+  const choice = useMemo(
+    () => describeForAgent(composer, state.provider?.modelId ?? null),
+    [composer, state.provider?.modelId],
+  );
+  const systemPrompt = useMemo(() => buildComposedPrompt(snapshot, choice), [snapshot, choice]);
   const runtime = useMemo(
     () =>
       createKaggleAgentRuntime({
@@ -90,7 +133,6 @@ export default function ChatScreen() {
 
   useEffect(() => {
     setSendIssue(null);
-    setDraft("");
   }, [conversation?.id]);
 
   const runReply = async (
@@ -133,7 +175,7 @@ export default function ChatScreen() {
         stream: ({ messages: request, tools }) =>
           streamCompletion({
             baseUrl: provider.baseUrl,
-            modelId: provider.modelId,
+            modelId: composer.modelId ?? provider.modelId,
             apiKey,
             messages: request,
             ...(tools.length > 0 ? { tools } : {}),
@@ -183,6 +225,8 @@ export default function ChatScreen() {
     const prompt = draft.trim();
     if (!ready || !state.provider || sending || !prompt) return;
     const turn = startTurn(prompt);
+    if (draftTimer.current) clearTimeout(draftTimer.current);
+    saveDraft(draftKey, "");
     setDraft("");
     void runReply(turn.conversationId, turn.assistantId, turn.messages);
   };
@@ -217,7 +261,7 @@ export default function ChatScreen() {
   ) : (
     <View className="flex-1 items-center justify-center px-7 pb-10">
       <EmptyFaceMark size={48} />
-      <Text className="mt-5 text-center text-[22px] font-semibold">Start with a prompt</Text>
+      <Text className="mt-5 text-center text-[22px] font-semibold">How can I help you today?</Text>
       <Text className="mt-2 max-w-[340px] text-center text-[15px] leading-5 text-muted-foreground">
         {state.provider
           ? kaggle.account
@@ -232,7 +276,7 @@ export default function ChatScreen() {
               key={idea.label}
               accessibilityRole="button"
               className="min-h-[44px] flex-row items-center gap-2 rounded-control border border-border bg-card px-3 py-2 active:bg-secondary"
-              onPress={() => setDraft(idea.prompt)}
+              onPress={() => changeDraft(idea.prompt)}
             >
               <SymbolView
                 {...symbolProps("sparkles", { android: "auto_awesome" })}
@@ -287,100 +331,70 @@ export default function ChatScreen() {
           }}
         />
 
+        {/* The ChatBAR: one line, one row of choices. The queue line appears only when a run is moving. */}
         <View
           style={{
-            paddingBottom: Platform.OS === "web" ? barClearance : Math.max(insets.bottom, 12),
+            paddingBottom: Platform.OS === "web" ? barClearance : Math.max(insets.bottom, 8),
           }}
-          className="bg-background px-5 pt-4"
+          className="bg-background px-4 pt-2"
         >
-          <View className="mb-2 flex-row items-center gap-2">
-            <SymbolView
-              {...symbolProps(kaggle.account ? "bolt.fill" : "bolt", { android: "bolt" })}
-              size={15}
-              tintColor={kaggle.account ? colors.primary : colors.mutedForeground}
-            />
-            <Text className="flex-1 text-[13px] text-muted-foreground" numberOfLines={1}>
-              {kaggle.account
-                ? `Kaggle @${kaggle.account.username}${activeRuns > 0 ? ` · ${activeRuns} running` : ""}`
-                : "Kaggle compute is not connected"}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={kaggle.account ? "New Kaggle notebook" : "Connect Kaggle compute"}
-              className="min-h-[44px] justify-center active:opacity-65"
-              onPress={() => router.push(kaggle.account ? "/kaggle-run" : "/kaggle")}
-            >
-              <Text className="text-[13px] font-semibold text-primary">
-                {kaggle.account ? "New notebook" : "Connect"}
-              </Text>
-            </Pressable>
-          </View>
-
-          {state.provider ? (
-            <Text className="mb-2 px-1 text-[13px] text-muted-foreground">
-              {state.provider.modelId}
-            </Text>
-          ) : (
-            <Pressable
-              className="mb-2 min-h-[44px] flex-row items-center gap-2 px-1"
-              onPress={() => router.push("/provider")}
-            >
-              <SymbolView
-                name={{ ios: "link", android: "link", web: "link" }}
-                size={17}
-                tintColor={colors.primary}
-              />
-              <Text className="text-[13px] font-medium text-primary">Connect a chat provider</Text>
-            </Pressable>
-          )}
-          <View className="min-h-[52px] flex-row items-end gap-2 rounded-card border border-border bg-card px-2 py-1.5 shadow-sm dark:shadow-none">
-            <TextInput
-              accessibilityLabel="Message your model"
-              className="max-h-[120px] min-h-[44px] flex-1 px-2 py-2.5 text-[16px] text-foreground"
-              placeholder={state.provider ? "Message your model" : "Connect a provider to begin"}
-              placeholderTextColor={colors.mutedForeground}
-              value={draft}
-              onChangeText={setDraft}
-              editable={ready && !!state.provider && !sending}
-              multiline
-              textAlignVertical="center"
-              returnKeyType="send"
-              onSubmitEditing={send}
-              autoCorrect
-            />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={sending ? "Waiting for response" : "Send message"}
-              accessibilityState={{ disabled: !canSend }}
-              disabled={!canSend}
-              className={`min-h-[44px] min-w-[44px] items-center justify-center rounded-control ${canSend ? "bg-primary active:opacity-80" : "bg-secondary"}`}
-              onPress={send}
-            >
-              {sending ? (
-                <ActivityIndicator size="small" color={colors.mutedForeground} />
-              ) : (
-                <SymbolView
-                  name={{ ios: "arrow.up", android: "arrow_upward", web: "arrow_upward" }}
-                  size={21}
-                  tintColor={canSend ? colors.primaryForeground : colors.mutedForeground}
-                />
-              )}
-            </Pressable>
-          </View>
-          {working ? (
-            <Text
-              accessibilityLiveRegion="polite"
-              className="px-1 pt-2 text-[13px] text-muted-foreground"
-            >
-              {working}…
-            </Text>
-          ) : null}
-          {sendIssue ? (
-            <Text accessibilityRole="alert" className="px-1 pt-2 text-sm text-destructive">
-              {sendIssue}
-            </Text>
-          ) : null}
+          <QueueStrip active={compute.active} onView={() => router.push("/compute")} />
+          <Composer
+            draft={draft}
+            onChangeDraft={changeDraft}
+            settings={composer}
+            providerModelId={state.provider?.modelId ?? null}
+            providerConnected={!!state.provider}
+            sending={sending}
+            canSend={canSend}
+            onSend={send}
+            onOpenModelPicker={() => setModelPicker(true)}
+            onConnectProvider={() => router.push("/provider")}
+            hint={state.provider ? null : "Connect a provider to begin"}
+            issue={sendIssue}
+            working={working}
+          />
         </View>
+
+        {modelPicker ? (
+          <PickerSheet
+            title="Model"
+            onClose={() => setModelPicker(false)}
+            options={[
+              {
+                key: "auto",
+                label: "Auto",
+                detail: state.provider ? `Uses ${state.provider.modelId}` : "Uses your provider",
+                selected: composer.modelId === null,
+                onPress: () => {
+                  setComposerSettings({ modelId: null });
+                  setModelPicker(false);
+                },
+              },
+              ...(state.provider
+                ? [
+                    {
+                      key: providerModelId ?? "provider",
+                      label: providerModelId ?? "Provider model",
+                      detail: "Your provider's model",
+                      selected: composer.modelId === providerModelId,
+                      onPress: () => {
+                        setComposerSettings({ modelId: providerModelId });
+                        setModelPicker(false);
+                      },
+                    },
+                  ]
+                : []),
+            ]}
+            footer={{
+              label: "Manage models",
+              onPress: () => {
+                setModelPicker(false);
+                router.push("/models");
+              },
+            }}
+          />
+        ) : null}
       </View>
     </KeyboardAvoidingView>
   );
