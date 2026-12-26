@@ -286,3 +286,44 @@ the composer that becomes useful once Image and Video exist. The acceptance test
 run end to end — needs a live Kaggle account and a GPU; nothing in this environment can prove the generated
 notebooks run, which is why both presets stay marked experimental.
 
+## 11. Phase 4, second half — starting a preset from the UI
+
+- `app/kaggle-preset.tsx` — the task screen: pick one of the two presets, write the prompt, choose frame and count
+  (or length), and start it. It shows the preset's status and the one accelerator it will use, and links to
+  `kaggle-run` for anyone who wants to write the notebook by hand.
+- Compute's action, Library's action and the Models screen (`Run` on each preset row) all lead there; the raw
+  editor links back the other way.
+- The composer's mode chip is now real: `Chat`, `Image`, `Video`. In Image or Video the second chip lists the
+  presets for that task instead of chat models, and `describeForAgent` tells the agent to start it with
+  `kaggle_run_preset`. A chat model choice no longer leaks into an image request.
+
+## 12. Phase 5 — what shipped
+
+- `lib/library.ts` — `fileKind`, `artifactsIn(filter)`, `availableFilters`, `librarySummary`; tested in
+  `src/lib/shell/library.test.ts`.
+- `components/media/Preview.tsx` — a thumbnail: the picture itself for images (from a saved file or a signed Kaggle
+  link), an icon for everything else. Used by Library rows, the run screen's output list and the saved result.
+- Library filters (All / Images / Videos / Data / Docs) appear only for kinds that exist, with a summary line
+  (`3 images · 1 video`), and an empty filter has its own empty state.
+- The run screen shows the saved image result above its file list.
+
+Not shipped, and why:
+
+- **Share / Export / Rename in Library.** None of the three exists in this build's dependencies (`expo-sharing`,
+  a document picker). Adding a dependency is a decision for you, not a side effect of a phase.
+- **Video playback.** Same reason: no video player dependency. A video renders as a file tile and opens in the
+  system viewer.
+- **In-chat previews.** The chat shows the task card and the run link; the picture itself is on the run screen and
+  in Library. Linking a run to the chat that started it is the missing piece, and it belongs with the task card
+  work in Phase 4's contract rather than being faked here.
+- **Registering a saved file as a reusable local model.** Needs the same registry change as training.
+
+## 13. Phase 6 — training: not started, and why
+
+Training needs three things this repository cannot settle on its own: a dataset the person owns (attached
+read-only), a base model that actually fits one accelerator, and a verified run to prove the result. Writing a
+LoRA notebook and a configuration screen that nothing here can execute would be exactly the kind of placeholder the
+spec forbids. To start it I need one decision from you: which base model and dataset the first training run should
+use. Everything else — the contract, the stage lines, the job screen, the queue strip — is already in place and will
+take the training task unchanged.
+
