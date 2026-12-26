@@ -195,3 +195,31 @@ translucent: Home's title, prompt and composer sat over the panel, and both `Emp
 - Android Back moved to `use-sidebar-dismiss.ts`; Escape to its `.web.ts` sibling (shared files keep out of the DOM).
 - `src/lib/shell/sidebar-overlay.test.ts` pins the shape: drawer after `{children}`, no `Modal`, overlay fill.
 
+## 8. Phase 2 — what shipped
+
+Every row the sidebar shows now opens a real screen; `profile.tsx` is gone, absorbed into `settings.tsx`.
+
+- `(shell)/search.tsx` over `lib/search.ts`: chats (title and message text, with a snippet and the five chips),
+  Kaggle runs, saved files, and the presets. Device-local only; an empty query shows an explanation, not a list.
+- `(shell)/projects/index.tsx`, `(shell)/projects/[projectId].tsx` over `lib/projects.ts`: a project holds **many**
+  chats. Its screen starts a chat inside it, adopts an existing one, renames it, and deletes it after a second tap.
+  Deleting keeps the chats — they return to the plain history — and files stay in Library.
+- `lib/app-state.tsx`: `projects: Project[]` (`addProject`, `renameProject`, `deleteProject`,
+  `setConversationProject`) and `Conversation.projectId`. Additive; a saved state without projects loads empty.
+- `lib/sync-merge.ts`: when the account's copy of a chat is newer, the local `projectId` is carried over — projects
+  stay on the device without being uploaded.
+- `(shell)/compute.tsx` over `lib/compute-summary.ts`: the connected account, runs in progress, recent runs, and a
+  line saying why session lists and remaining quota are absent (the account API does not report them).
+- `(shell)/plugins.tsx`: two rows, Kaggle compute and the AI provider, each reading real state.
+- `(shell)/models.tsx` over `lib/models/registry.ts`: the two verified presets (FLUX.1-schnell, Wan2.1 T2V-1.3B),
+  both marked experimental until a real run passes. No other model is listed.
+- `(shell)/settings.tsx`: Account, Connections (provider + Kaggle), Appearance, Storage & privacy, About.
+- `components/navigation/EmptyFaceSidebar.tsx`: Search, Projects, Compute, Plugins, Your Library, Models;
+  Settings now points at `/settings`.
+- Tests: `src/lib/shell/{projects,search,compute-summary,models-registry}.test.ts`, plus the sidebar route test
+  now also reads the `go("…")` helper, so all seven destinations are checked against the route tree.
+
+Still deferred: the composer (Phase 3), presets as runnable tasks and task stages (Phase 4), media/Library
+filters (Phase 5), training (Phase 6). A project shows its chats only — linking a run to the chat that started it
+arrives with the task contract.
+

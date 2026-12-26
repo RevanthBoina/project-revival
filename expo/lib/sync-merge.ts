@@ -8,7 +8,10 @@ export interface MergeResult {
 }
 
 export function isSyncable(conversation: Conversation): boolean {
-  return conversation.messages.length > 0 && conversation.messages.every((message) => message.status !== "streaming");
+  return (
+    conversation.messages.length > 0 &&
+    conversation.messages.every((message) => message.status !== "streaming")
+  );
 }
 
 /** Newest copy of each conversation wins; a conversation still receiving a reply is never replaced or uploaded. */
@@ -22,7 +25,8 @@ export function mergeConversations(local: Conversation[], remote: Conversation[]
     remoteById.delete(mine.id);
     const streaming = mine.messages.some((message) => message.status === "streaming");
     if (theirs && !streaming && theirs.updatedAt > mine.updatedAt) {
-      merged.push(theirs);
+      // Projects are this device's filing, so the newer cloud copy keeps the local folder assignment.
+      merged.push(mine.projectId ? { ...theirs, projectId: mine.projectId } : theirs);
       continue;
     }
     merged.push(mine);

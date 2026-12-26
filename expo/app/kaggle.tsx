@@ -134,7 +134,7 @@ export default function KaggleScreen() {
         <View style={{ paddingTop: insets.top }} className="flex-row items-center gap-2 px-3 pb-3">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Back to profile"
+            accessibilityLabel="Back to settings"
             className="min-h-[44px] min-w-[44px] items-center justify-center"
             onPress={() => router.back()}
           >

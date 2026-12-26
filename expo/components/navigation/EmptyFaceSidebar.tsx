@@ -197,7 +197,18 @@ export function EmptyFaceSidebar() {
       job.status === "queued" || job.status === "running" || job.status === "cancelRequested",
   );
 
-  const go = (path: "/" | "/kaggle" | "/library" | "/profile" | "/account") => {
+  const go = (
+    path:
+      | "/"
+      | "/search"
+      | "/projects"
+      | "/compute"
+      | "/plugins"
+      | "/library"
+      | "/models"
+      | "/settings"
+      | "/account",
+  ) => {
     close();
     router.navigate(path);
   };
@@ -221,11 +232,31 @@ export function EmptyFaceSidebar() {
       },
     },
     {
+      key: "search",
+      label: "Search",
+      icon: "magnifyingglass",
+      onPress: () => go("/search"),
+    },
+    {
+      key: "projects",
+      label: "Projects",
+      icon: "folder",
+      android: "folder",
+      onPress: () => go("/projects"),
+    },
+    {
       key: "compute",
       label: "Compute",
       icon: "cpu",
       android: "memory",
-      onPress: () => go("/kaggle"),
+      onPress: () => go("/compute"),
+    },
+    {
+      key: "plugins",
+      label: "Plugins",
+      icon: "puzzlepiece",
+      android: "extension",
+      onPress: () => go("/plugins"),
     },
     {
       key: "library",
@@ -233,6 +264,13 @@ export function EmptyFaceSidebar() {
       icon: "square.stack",
       android: "inventory_2",
       onPress: () => go("/library"),
+    },
+    {
+      key: "models",
+      label: "Models",
+      icon: "cube",
+      android: "deployed_code",
+      onPress: () => go("/models"),
     },
   ];
 
@@ -395,7 +433,7 @@ export function EmptyFaceSidebar() {
               accessibilityRole="button"
               accessibilityLabel="Open settings"
               className="min-h-[44px] flex-row items-center gap-3 rounded-control px-2 active:bg-secondary"
-              onPress={() => go("/profile")}
+              onPress={() => go("/settings")}
             >
               <SymbolView
                 {...symbolProps("gearshape")}
