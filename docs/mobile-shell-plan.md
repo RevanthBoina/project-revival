@@ -163,7 +163,7 @@ Delivered (this branch):
 - `(tabs)` → `(shell)`: a plain `Stack`, no tab bar. Removed with it: `components/floating-tab-bar*.tsx`,
   `lib/tabs.ts`, `components/tab-action*.tsx`, `app/history.tsx`.
 - `components/navigation/SidebarProvider.tsx` — one drawer mounted by `app/_layout.tsx`, opened from any shell
-  screen, closed by Android Back through the modal's `onRequestClose`.
+  screen, closed by Android Back (`use-sidebar-dismiss.ts`) or Escape (`use-sidebar-dismiss.web.ts`).
 - `components/navigation/EmptyFaceSidebar.tsx` — New Chat, Compute, Your Library; Pinned (collapse, pin/unpin
   per row); Chats & Tasks (Today / Yesterday / Previous 7 days / Older, plus active Kaggle runs that open the
   run screen); pinned account footer with Settings.
@@ -182,3 +182,16 @@ Deliberately not yet, because their screens land in Phase 2 (a sidebar row must 
 
 Device checks still owed: drawer feel on Android (back, scrim, gesture), keyboard behaviour with the drawer
 open, and the sidebar with a long history (300+ chats).
+
+## 7. Fix after the first Phase 1 review: the drawer showed the screen through it
+
+The drawer was a `Modal`. On web the Home screen still painted above that modal's window, so the drawer looked
+translucent: Home's title, prompt and composer sat over the panel, and both `EmptyFace` headers overlapped.
+
+- The drawer is now an overlay inside the app, rendered after the navigator by `SidebarProvider`, with
+  `StyleSheet.absoluteFill` and `zIndex`/`elevation` — the same shape `ToastHost` already uses.
+- The panel gets its surface colour from `useThemeColors()` in `style`, not only from `bg-background`, so it is
+  opaque whatever a platform resolves the class to.
+- Android Back moved to `use-sidebar-dismiss.ts`; Escape to its `.web.ts` sibling (shared files keep out of the DOM).
+- `src/lib/shell/sidebar-overlay.test.ts` pins the shape: drawer after `{children}`, no `Modal`, overlay fill.
+
