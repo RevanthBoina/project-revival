@@ -2,13 +2,13 @@ import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useState } from "react";
 import { FlatList, Platform, Pressable, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useTabBarClearance } from "@/components/floating-tab-bar";
+import { AppBar } from "@/components/navigation/AppBar";
 import { EmptyState } from "@/components/native";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
 import { useEmptyFaceState } from "@/lib/app-state";
+import { useComposerClearance } from "@/lib/layout";
 import { artifactExists, deleteArtifactFile, openArtifact } from "@/lib/kaggle-files";
 import { formatBytes, relativeTime, type SavedArtifact } from "@/lib/kaggle";
 import { symbolProps } from "@/lib/symbols";
@@ -16,10 +16,9 @@ import { useThemeColors } from "@/lib/theme";
 
 /** Files saved from Kaggle runs, newest first. */
 export default function LibraryScreen() {
-  const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const toast = useToast();
-  const barClearance = useTabBarClearance();
+  const barClearance = useComposerClearance();
   const { ready, state, removeKaggleArtifact } = useEmptyFaceState();
   const [issue, setIssue] = useState<string | null>(null);
 
@@ -80,33 +79,25 @@ export default function LibraryScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      <View
-        style={{ paddingTop: insets.top }}
-        className="flex-row items-center justify-between px-5 pb-3"
-      >
-        <View className="flex-1">
-          <Text accessibilityRole="header" className="text-[28px] font-semibold tracking-tight">
-            Library
-          </Text>
-          {artifacts.length > 0 ? (
-            <Text className="mt-1 text-sm text-muted-foreground">
-              {artifacts.length === 1 ? "1 saved file" : `${artifacts.length} saved files`} from
-              Kaggle runs
-            </Text>
-          ) : null}
-        </View>
-        {kaggleAccount ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Create a Kaggle notebook"
-            className="min-h-[44px] flex-row items-center gap-1 pl-3 active:opacity-65"
-            onPress={() => router.push("/kaggle-run")}
-          >
-            <SymbolView {...symbolProps("plus.circle.fill")} size={18} tintColor={colors.primary} />
-            <Text className="text-[15px] font-semibold text-primary">New</Text>
-          </Pressable>
-        ) : null}
-      </View>
+      <AppBar
+        title="Your Library"
+        action={
+          kaggleAccount
+            ? {
+                label: "Create a Kaggle notebook",
+                icon: "plus.circle.fill",
+                onPress: () => router.push("/kaggle-run"),
+              }
+            : undefined
+        }
+      />
+
+      {artifacts.length > 0 ? (
+        <Text className="px-5 pb-2 text-sm text-muted-foreground">
+          {artifacts.length === 1 ? "1 saved file" : `${artifacts.length} saved files`} from Kaggle
+          runs
+        </Text>
+      ) : null}
 
       {issue ? (
         <Text accessibilityRole="alert" className="px-5 pb-3 text-sm text-destructive">

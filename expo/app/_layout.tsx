@@ -20,6 +20,7 @@ import { ReduceMotionSync, useEntranceReady } from "../lib/motion";
 import { navigationThemes, useAppColorScheme } from "../lib/theme";
 import { ToastHost } from "../components/ui/Toast";
 import { EmptyFaceStateProvider } from "../lib/app-state";
+import { SidebarProvider } from "../components/navigation/SidebarProvider";
 import { LovableApiGate } from "../components/lovable-api-gate";
 
 // Only Quick view has a document; the phone's type check has no DOM types.
@@ -89,12 +90,15 @@ export default function RootLayout() {
                 <StatusBar style="auto" />
                 <ExpandHost>
                   <LovableApiGate>
-                    <Stack
-                      screenOptions={{
-                        headerShown: false,
-                        ...platformStackOptions,
-                      }}
-                    />
+                    {/* The sidebar is mounted once, above the stack, so every shell screen can open it. */}
+                    <SidebarProvider>
+                      <Stack
+                        screenOptions={{
+                          headerShown: false,
+                          ...platformStackOptions,
+                        }}
+                      />
+                    </SidebarProvider>
                   </LovableApiGate>
                 </ExpandHost>
                 <ToastHost />

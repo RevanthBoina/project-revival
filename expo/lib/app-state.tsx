@@ -21,6 +21,7 @@ import {
   type Conversation,
   type MessageStatus,
 } from "./conversation";
+import { sanitizePins, togglePin } from "./pins";
 import { fetchKaggleStatus } from "./kaggle-api";
 import { readKaggleCredential } from "./kaggle-credential";
 import {
@@ -63,6 +64,8 @@ export interface AppState {
   provider: ProviderSettings | null;
   activeConversationId: string | null;
   conversations: Conversation[];
+  /** Conversations the person pinned in the sidebar, in the order they pinned them. */
+  pinnedConversationIds: string[];
   /** The account whose chats this device holds; null while chats belong to no account. */
   syncedUserId: string | null;
   kaggle: KaggleState;
@@ -83,6 +86,8 @@ interface AppStateContextValue {
   setAppearanceMode(mode: AppearanceMode): void;
   createConversation(): Conversation;
   selectConversation(id: string): void;
+  /** Adds or removes one conversation from the sidebar's pinned shortlist. */
+  togglePinnedConversation(id: string): void;
   startTurn(prompt: string): {
     conversationId: string;
     assistantId: string;
@@ -115,6 +120,7 @@ const initialState: AppState = {
   provider: null,
   activeConversationId: null,
   conversations: [],
+  pinnedConversationIds: [],
   syncedUserId: null,
   kaggle: { account: null, jobs: [], artifacts: [], lastRun: null },
 };
@@ -142,6 +148,8 @@ function parseSavedState(raw: string): AppState {
         }),
       }))
     : [];
+  // Pins are a shortlist of the chats above: a saved id whose chat is gone, or a duplicate, is dropped here.
+  const pinnedConversationIds = sanitizePins(value.pinnedConversationIds, conversations);
   const provider = isProvider(value.provider)
     ? { baseUrl: value.provider.baseUrl, modelId: value.provider.modelId }
     : null;
@@ -158,6 +166,7 @@ function parseSavedState(raw: string): AppState {
         ? value.activeConversationId
         : null,
     conversations,
+    pinnedConversationIds,
     syncedUserId: typeof value.syncedUserId === "string" ? value.syncedUserId : null,
   };
 }
@@ -391,6 +400,18 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
     [persist],
   );
 
+  const togglePinnedConversation = useCallback(
+    (id: string) => {
+      const current = stateRef.current;
+      if (!current.conversations.some((item) => item.id === id)) return;
+      persist({
+        ...current,
+        pinnedConversationIds: togglePin(current.pinnedConversationIds, id),
+      });
+    },
+    [persist],
+  );
+
   const startTurn = useCallback(
     (prompt: string) => {
       const current = stateRef.current;
@@ -616,6 +637,7 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
       setAppearanceMode,
       createConversation,
       selectConversation,
+      togglePinnedConversation,
       startTurn,
       updateAssistant,
       setProvider,
@@ -638,6 +660,7 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
       setAppearanceMode,
       createConversation,
       selectConversation,
+      togglePinnedConversation,
       startTurn,
       updateAssistant,
       setProvider,
