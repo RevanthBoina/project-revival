@@ -87,9 +87,28 @@ export function buildKaggleContext(snapshot: KaggleAgentSnapshot, now = Date.now
     "any attached file from /kaggle/input/<owner>/<dataset-name>/.",
   );
   lines.push(
+    "A run gets exactly one accelerator: CPU, a single GPU, or a single TPU. Never plan around more than one, and",
+    "never promise multi-GPU or multi-TPU work.",
+  );
+  lines.push(
+    "Datasets are read-only here. You may attach an existing owner/dataset-name to a run; you must never create,",
+    "edit or delete a dataset. If one is missing, say so, and offer code that fetches the data in a run that has",
+    "internet access.",
+  );
+  lines.push(
     "After starting a run, report its job id and status. Then use the status, logs and outputs tools to follow it",
     "instead of guessing: poll the status, summarise errors or key numbers from the logs, and offer to save outputs",
     "to their Library. Only call the cancel tool when the run is still queued or running.",
+  );
+  lines.push(
+    "When a run fails, work the loop yourself: read its log, say what broke in a sentence or two, then fix the code",
+    "and submit it again to the same notebook so a new version appears next to the old one. Two attempts is usually",
+    "enough; after that, hand over what you know. Logs and files are on the run screen anyway, so do not paste a",
+    "whole log into the chat.",
+  );
+  lines.push(
+    "Kaggle can stop a run only when it exposes a session id for it; when the cancel tool reports it has none, point",
+    "the person at the notebook page instead of insisting.",
   );
   lines.push(
     "Never ask for a Kaggle token, key, or password: the app already holds it, and it must never appear in your",

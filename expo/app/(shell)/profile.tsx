@@ -1,14 +1,14 @@
 import { router } from "expo-router";
 import { Platform, Pressable, ScrollView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "expo-symbols";
+import { AppBar } from "@/components/navigation/AppBar";
+import { useComposerClearance } from "@/lib/layout";
 import { symbolProps } from "@/lib/symbols";
 import { Text } from "@/components/ui/Text";
 import { useEmptyFaceState, type AppearanceMode } from "@/lib/app-state";
 import { isActiveStatus } from "@/lib/kaggle";
 import { useThemeColors } from "@/lib/theme";
-import { useTabBarClearance } from "@/components/floating-tab-bar";
 
 const appearances: { label: string; value: AppearanceMode }[] = [
   { label: "Light", value: "light" },
@@ -17,9 +17,8 @@ const appearances: { label: string; value: AppearanceMode }[] = [
 ];
 
 export default function ProfileScreen() {
-  const insets = useSafeAreaInsets();
   const colors = useThemeColors();
-  const barClearance = useTabBarClearance();
+  const barClearance = useComposerClearance();
   const { state, setAppearanceMode, storageIssue, signedIn, accountEmail, syncStatus } =
     useEmptyFaceState();
   const kaggleAccount = state.kaggle.account;
@@ -27,17 +26,13 @@ export default function ProfileScreen() {
 
   return (
     <View className="flex-1 bg-background">
+      <AppBar title="Profile" />
       <ScrollView
         contentContainerStyle={{
-          paddingTop: insets.top,
+          paddingTop: 12,
           paddingBottom: Platform.OS === "web" ? barClearance : 32,
         }}
       >
-        <View className="px-5 pb-5 pt-1">
-          <Text accessibilityRole="header" className="text-[28px] font-semibold tracking-tight">
-            Profile
-          </Text>
-        </View>
 
         <View className="mb-8">
           <Text className="px-5 pb-2 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">

@@ -1,6 +1,7 @@
 // The cards the agent shows carry in-app links. Nothing else checks those strings, so this keeps every one of
 // them pointing at a screen that exists: a typo here would be a dead "Open" button in the chat.
 import { readdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -93,6 +94,24 @@ function fakeRuntime(): KaggleToolRuntime {
     },
   };
 }
+
+describe("links the sidebar puts in front of everyone", () => {
+  it("only navigates to screens this app has", async () => {
+    const source = await readFile(
+      path.join(APP_DIR, "../components/navigation/EmptyFaceSidebar.tsx"),
+      "utf8",
+    );
+    const targets = [...source.matchAll(/router\.(?:navigate|push)\(`?"([^"`$]+)"/g)].map(
+      (match) => match[1] ?? "",
+    );
+
+    expect(targets.length).toBeGreaterThan(0);
+    const routes = routePaths();
+    for (const target of targets) {
+      expect(routes.has(target.split("?")[0] ?? target)).toBe(true);
+    }
+  });
+});
 
 describe("links the agent puts in the chat", () => {
   it("all point at screens this app actually has", async () => {

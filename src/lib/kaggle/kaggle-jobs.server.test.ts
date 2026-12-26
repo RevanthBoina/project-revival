@@ -8,6 +8,7 @@ import {
   readRunOutputs,
   readRunStatus,
   recallSubmission,
+  requestRunCancel,
   submitRun,
 } from "./kaggle-jobs.server";
 
@@ -110,6 +111,41 @@ describe("submitting a run", () => {
 
     expect(job.jobId).toBe("revanth/my-notebook#v2");
     expect(calls.filter((call) => call.url.endsWith("/kernels/push"))).toHaveLength(1);
+  });
+
+  it("tracks the ref Kaggle says it created", async () => {
+    // Kaggle may normalise the slug; the run is the notebook it names, not the one that was asked for.
+    respond = (url) =>
+      url.endsWith("/kernels/push")
+        ? json({ ref: "revanth/my-notebook-2", versionNumber: 4, url: "" })
+        : json({ code: 404, message: "NotFound" }, 404);
+
+    const { job } = await submitRun({
+      userId: "user-1",
+      credential: CREDENTIAL,
+      idempotencyKey: "attempt-renamed",
+      spec: spec(),
+    });
+
+    expect(job.notebookRef).toBe("revanth/my-notebook-2");
+    expect(job.jobId).toBe("revanth/my-notebook-2#v4");
+  });
+
+  it("refuses to track a run Kaggle created under another account", async () => {
+    respond = (url) =>
+      url.endsWith("/kernels/push")
+        ? json({ ref: "revanthboina/helllo", versionNumber: 1, url: "" })
+        : json({ code: 404, message: "NotFound" }, 404);
+
+    const failure = await submitRun({
+      userId: "user-1",
+      credential: { username: "revanthboina019", key: "abcdef1234567890abcdef" },
+      idempotencyKey: "attempt-other-account",
+      spec: spec({ notebook: { owner: "revanthboina019", slug: "my-notebook" } }),
+    }).catch((error: unknown) => error);
+
+    expect((failure as ApiRouteError).status).toBe(409);
+    expect((failure as ApiRouteError).message).toContain("revanthboina");
   });
 
   it("does not push anything when the key itself is refused", async () => {
@@ -270,6 +306,39 @@ describe("explaining a permission refusal", () => {
     expect((failure as ApiRouteError).message).toContain("kernels.get");
   });
 
+  it("keeps Kaggle's own words when the account's list comes back empty", async () => {
+    // An empty list under the name EmptyFace holds proves nothing, so nothing is claimed from it.
+    respond = (url) => (url.includes("/kernels/list") ? json([]) : refusal());
+
+    const failure = await readRunStatus(CREDENTIAL, "revanth/helllo", "v1").catch(
+      (error: unknown) => error,
+    );
+
+    expect((failure as ApiRouteError).status).toBe(403);
+    expect((failure as ApiRouteError).message).toContain("kernels.get");
+    expect((failure as ApiRouteError).message).not.toContain("does not list");
+  });
+
+  it("names the account the notebook is really under", async () => {
+    const mismatched = { username: "revanthboina019", key: "abcdef1234567890abcdef" };
+    respond = (url) =>
+      url.includes("/kernels/list")
+        ? url.includes("user=revanthboina019")
+          ? json([])
+          : json([{ ref: "revanthboina/helllo" }])
+        : refusal();
+
+    const failure = await readRunStatus(mismatched, "revanthboina019/helllo", "v1").catch(
+      (error: unknown) => error,
+    );
+
+    expect((failure as ApiRouteError).status).toBe(404);
+    expect((failure as ApiRouteError).message).toContain("revanthboina/helllo");
+    expect((failure as ApiRouteError).message).toContain(
+      "Reconnect with the Kaggle username revanthboina",
+    );
+  });
+
   it("says the notebook is gone when the account's list does not have it", async () => {
     respond = (url) =>
       url.includes("/kernels/list") ? json([{ ref: "revanth/something-else" }]) : refusal();
@@ -281,5 +350,36 @@ describe("explaining a permission refusal", () => {
     expect(failure).toBeInstanceOf(ApiRouteError);
     expect((failure as ApiRouteError).status).toBe(404);
     expect((failure as ApiRouteError).message).toContain("does not list revanth/my-notebook");
+  });
+});
+
+describe("stopping a run", () => {
+  it("looks for a session id before giving up on a run that has none stored", async () => {
+    respond = (url) => {
+      if (url.includes("KernelsApiService") && url.endsWith("GetKernelSessionStatus")) {
+        return json({ status: "RUNNING", kernelSessionId: 4242 });
+      }
+      if (url.endsWith("CancelKernelSession")) return json({});
+      return json({ status: "RUNNING" });
+    };
+
+    const answer = await requestRunCancel(CREDENTIAL, "revanth/my-notebook", "v2", null);
+
+    expect(answer.cancelled).toBe(true);
+    expect(calls.some((call) => call.url.endsWith("/CancelKernelSession"))).toBe(true);
+    expect(calls.some((call) => call.url.includes("GetKernelSessionStatus"))).toBe(true);
+  });
+
+  it("says plainly when Kaggle named no session at all", async () => {
+    respond = () => json({ status: "RUNNING" });
+
+    const failure = await requestRunCancel(CREDENTIAL, "revanth/my-notebook", "v2", null).catch(
+      (error: unknown) => error,
+    );
+
+    expect((failure as ApiRouteError).status).toBe(409);
+    expect((failure as ApiRouteError).message).toContain("numeric id");
+    expect((failure as ApiRouteError).message).toContain("kaggle.com");
+    expect(calls.some((call) => call.url.endsWith("/CancelKernelSession"))).toBe(false);
   });
 });

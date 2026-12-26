@@ -7,6 +7,7 @@ import {
   cancelKernelSession,
   fetchKernelLog,
   getCurrentVersionNumber,
+  findKernelSessionId,
   getKernelSessionStatus,
   KaggleFailure,
   listKernelSessionOutput,
@@ -91,36 +92,66 @@ function ownedNotebook(notebookRef: string, credential: KaggleCredentials) {
   return notebook;
 }
 
+async function listedRefs(credential: KaggleCredentials, user?: string): Promise<string[] | null> {
+  try {
+    return await listNotebookRefs(credential, user);
+  } catch {
+    return null;
+  }
+}
+
+/** Kaggle's own wording without the sentence this server put around it. */
+function kaggleWords(error: KaggleFailure): string {
+  return error.message.replace(/^Kaggle (?:refused access|rejected) while [^:]+: /, "");
+}
+
 /**
  * Kaggle answers "Permission 'kernels.get' was denied" both when the key may not read run data and when the
- * notebook is not under the connected account at all. The notebook list is the one call such a key can always
- * make, so it settles which of the two this is and the person gets advice they can act on.
+ * notebook is not under the connected account. The notebook list is the one call such a key can always make, so
+ * it settles which of the two this is. An empty or unreadable list settles nothing and keeps Kaggle's words,
+ * because a wrong account name would otherwise be reported as a deleted notebook.
  */
 async function explainRefusal(
   credential: KaggleCredentials,
-  notebook: { ref: string },
+  notebook: { ref: string; slug: string },
   error: unknown,
 ): Promise<unknown> {
   if (!(error instanceof KaggleFailure) || error.kind !== "permission") return error;
-  let listed: string[] | null;
-  try {
-    listed = await listNotebookRefs(credential);
-  } catch {
-    return error;
-  }
-  if (!listed) return error;
-  if (listed.includes(notebook.ref.toLowerCase())) {
+  const own = await listedRefs(credential, credential.username);
+  const underThisName = own?.includes(notebook.ref.toLowerCase()) ?? false;
+  if (underThisName) {
     return new KaggleFailure(
       "permission",
       403,
-      `Kaggle let this key list your notebooks but not read ${notebook.ref} (${error.message.replace(/^Kaggle refused access while [^:]+: /, "")}). Create a new API token from Kaggle settings (Create New Token) and connect it again.`,
+      `Kaggle let this key list your notebooks but not read ${notebook.ref} (${kaggleWords(error)}). Create a new API token from Kaggle settings (Create New Token) and connect it again.`,
     );
   }
-  return new KaggleFailure(
-    "notFound",
-    404,
-    `Kaggle does not list ${notebook.ref} under this account, so it may have been renamed, moved or deleted. Open it on kaggle.com, or start a new run.`,
+
+  // A notebook with this slug listed under another name means the connected username is not the one the key
+  // belongs to; that is worth saying exactly, because it is fixed by reconnecting once.
+  const canonical = (await listedRefs(credential)) ?? [];
+  const elsewhere = canonical.find(
+    (ref) =>
+      ref.endsWith(`/${notebook.slug.toLowerCase()}`) &&
+      !ref.startsWith(`${credential.username.trim().toLowerCase()}/`),
   );
+  if (elsewhere) {
+    return new KaggleFailure(
+      "notFound",
+      404,
+      `Kaggle lists this notebook as ${elsewhere}, but EmptyFace is connected as ${credential.username}. Reconnect with the Kaggle username ${elsewhere.split("/")[0]}, then start the run again.`,
+    );
+  }
+
+  // A list that came back with nothing proves nothing: the name may simply be wrong.
+  if (own && own.length > 0) {
+    return new KaggleFailure(
+      "notFound",
+      404,
+      `Kaggle does not list ${notebook.ref} under this account, so it may have been renamed, moved or deleted. Open it on kaggle.com, or start a new run.`,
+    );
+  }
+  return error;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -216,10 +247,21 @@ export async function submitRun(
     throw kaggleApiError(error);
   }
 
+  // Kaggle answers a push with the ref it actually created. Using that ref, rather than the one that was asked
+  // for, is what keeps the tracked run the same notebook every later call reads.
+  const created = parseNotebookRef(pushed.ref);
+  if (created && !isOwnedBy(created.owner, request.credential.username)) {
+    throw apiError(
+      409,
+      `Kaggle created this run under the account ${created.owner}, but EmptyFace is connected as ${request.credential.username}. Reconnect with the Kaggle username ${created.owner}, then submit again.`,
+    );
+  }
+  const target = created ?? notebook;
+
   let versionNumber = pushed.versionNumber;
   if (versionNumber <= 0) {
     try {
-      versionNumber = (await getCurrentVersionNumber(request.credential, notebook)) ?? 0;
+      versionNumber = (await getCurrentVersionNumber(request.credential, target)) ?? 0;
     } catch {
       versionNumber = 0;
     }
@@ -229,10 +271,10 @@ export async function submitRun(
   const versionLabel = versionLabelOf(versionNumber > 0 ? versionNumber : 1);
   const now = Date.now();
   const job: KaggleJobRecord = {
-    jobId: jobIdFor(notebook.ref, versionLabel),
+    jobId: jobIdFor(target.ref, versionLabel),
     username: request.credential.username,
-    notebookRef: notebook.ref,
-    notebookUrl: pushed.url || notebookUrlFor(notebook.ref),
+    notebookRef: target.ref,
+    notebookUrl: pushed.url || notebookUrlFor(target.ref),
     title: request.spec.title,
     versionLabel,
     versionNumber: versionNumber > 0 ? versionNumber : 1,
@@ -328,15 +370,18 @@ export async function requestRunCancel(
   sessionId: number | null,
 ): Promise<{ cancelled: boolean; status: KaggleStatus; message: string }> {
   const notebook = ownedNotebook(notebookRef, credential);
-  if (!sessionId) {
+  // A run whose id was never seen gets one more look, on both surfaces, before the app is told there is nothing
+  // to stop.
+  const session = sessionId ?? (await findKernelSessionId(credential, notebook, versionLabel));
+  if (!session) {
     throw apiError(
       409,
-      "Kaggle's API does not expose a stop operation for this run. Save a new version or stop it from the notebook page on kaggle.com.",
+      "Kaggle can stop a session only by the numeric id it gives a running run, and it gave none for this one. Open the notebook on kaggle.com and use Stop session, or save a new version to replace it.",
     );
   }
   let answer: { cancelled: boolean; message: string };
   try {
-    answer = await cancelKernelSession(credential, sessionId);
+    answer = await cancelKernelSession(credential, session);
   } catch (error) {
     throw kaggleApiError(error);
   }

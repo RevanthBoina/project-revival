@@ -166,7 +166,8 @@ export const KAGGLE_TOOL_SPECS: ToolSpec[] = [
             type: "array",
             items: { type: "string" },
             maxItems: MAX_DATASET_SOURCES,
-            description: "Datasets to attach, each as owner/dataset-slug.",
+            description:
+              "Existing datasets to attach, each as owner/dataset-slug. Attaching only: this account's datasets are never created, edited or deleted.",
           },
         },
         required: ["code"],
@@ -238,7 +239,7 @@ export const KAGGLE_TOOL_SPECS: ToolSpec[] = [
     function: {
       name: "kaggle_cancel_job",
       description:
-        "Stop a queued or running job when Kaggle exposes a cancellable session for it. When it does not, the tool explains that instead of pretending.",
+        "Stop a queued or running job when Kaggle has given a session id for it. When it has not, the tool says so and points at the notebook page instead of pretending.",
       parameters: {
         type: "object",
         properties: {
@@ -507,7 +508,7 @@ async function jobStatus(
     `${view.jobId} "${view.title}" ${view.versionLabel}: ${statusLine(view.status, view.failureMessage)}.`,
     view.sessionId
       ? `Session ${view.sessionId} is cancellable.`
-      : "Kaggle exposes no cancellable session for this run.",
+      : "Kaggle has given no session id for this run, so it can only be stopped on kaggle.com.",
   ].join("\n");
   const tone: AgentTone =
     view.status === "error" ? "error" : view.status === "complete" ? "success" : "info";

@@ -14,13 +14,14 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { EmptyFaceMark } from "@/components/EmptyFaceMark";
-import { useTabBarClearance } from "@/components/floating-tab-bar";
+import { AppBar } from "@/components/navigation/AppBar";
 import { Text } from "@/components/ui/Text";
 import { buildSystemPrompt, kaggleSnapshotOf } from "@/lib/agent/prompt";
 import { createKaggleAgentRuntime } from "@/lib/agent/runtime";
 import { runAgentTurn } from "@/lib/agent/turn";
 import type { AgentEvent } from "@/lib/agent/tools";
 import { useEmptyFaceState } from "@/lib/app-state";
+import { useComposerClearance } from "@/lib/layout";
 import { ChatConnectionError, streamCompletion } from "@/lib/chat-api";
 import { makeChatEvent, type ChatEvent, type ChatMessage } from "@/lib/conversation";
 import { isActiveStatus } from "@/lib/kaggle";
@@ -43,7 +44,7 @@ const PROMPT_IDEAS = [
 export default function ChatScreen() {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
-  const barClearance = useTabBarClearance();
+  const barClearance = useComposerClearance();
   const {
     state,
     ready,
@@ -252,40 +253,15 @@ export default function ChatScreen() {
       behavior={Platform.OS === "ios" ? "padding" : "height"}
     >
       <View className="flex-1 bg-background">
-        <View
-          style={{ paddingTop: insets.top }}
-          className="flex-row items-center justify-between px-5 pb-2"
-        >
-          <Text accessibilityRole="header" className="text-[28px] font-semibold tracking-tight">
-            Chat
-          </Text>
-          <View className="flex-row">
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Previous chats"
-              className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-65"
-              onPress={() => router.push("/history")}
-            >
-              <SymbolView
-                name={{ ios: "clock", android: "history", web: "history" }}
-                size={22}
-                tintColor={colors.foreground}
-              />
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="New chat"
-              className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-65"
-              onPress={createConversation}
-            >
-              <SymbolView
-                name={{ ios: "square.and.pencil", android: "edit_note", web: "edit_note" }}
-                size={23}
-                tintColor={colors.primary}
-              />
-            </Pressable>
-          </View>
-        </View>
+        <AppBar
+          title="EmptyFace"
+          action={{
+            label: "New chat",
+            icon: "square.and.pencil",
+            android: "edit_note",
+            onPress: createConversation,
+          }}
+        />
 
         {storageIssue ? (
           <Text accessibilityRole="alert" className="px-5 pb-2 text-sm text-destructive">

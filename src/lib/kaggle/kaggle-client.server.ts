@@ -251,11 +251,31 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+const SESSION_FIELDS = ["kernelSessionId", "kernel_session_id", "sessionId", "session_id"];
+
+/** Kaggle writes the id as a number in some answers and as a string in others. */
+function asSessionId(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return Math.trunc(value);
+  if (typeof value === "string" && /^[0-9]{1,15}$/.test(value.trim())) {
+    const parsed = Number(value.trim());
+    return parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
 function sessionIdOf(record: Record<string, unknown> | null): number | null {
   if (!record) return null;
-  for (const field of ["kernelSessionId", "sessionId"]) {
-    const value = record[field];
-    if (typeof value === "number" && Number.isFinite(value) && value > 0) return Math.trunc(value);
+  for (const field of SESSION_FIELDS) {
+    const id = asSessionId(record[field]);
+    if (id !== null) return id;
+  }
+  for (const field of ["session", "kernelSession"]) {
+    const nested = asRecord(record[field]);
+    if (!nested) continue;
+    for (const key of ["id", ...SESSION_FIELDS]) {
+      const id = asSessionId(nested[key]);
+      if (id !== null) return id;
+    }
   }
   return null;
 }
@@ -369,7 +389,12 @@ export async function verifyKaggleCredentials(
       throw error;
     }
     const listed = listedNotebooks(body);
-    if (listed !== null) return { username, hasNotebooks: listed > 0 };
+    if (listed !== null) {
+      // Kaggle's own spelling of the account is the one every later request has to use: the notebooks it
+      // answers with carry the owner, while the name typed here is only what the person believed it was.
+      const canonical = refsIn(body)?.[0]?.split("/")[0];
+      return { username: canonical || username, hasNotebooks: listed > 0 };
+    }
     const record = asRecord(body);
     if (record && isKaggleErrorEnvelope(record)) throw envelopeFailure(record, credentials);
     unreadable = true;
@@ -393,18 +418,8 @@ function isPermissionRefusal(detail: string): boolean {
   return /permission\s+'?[a-z.]+'?\s+was denied|was denied/i.test(detail);
 }
 
-/**
- * The notebooks Kaggle lists for this account, as `owner/slug` refs. The documented list call is the surface a key
- * that can push also uses, so it is the one place to check whether a notebook still exists under the account.
- * Answers null when Kaggle's page cannot be read.
- */
-export async function listNotebookRefs(credentials: KaggleCredentials): Promise<string[] | null> {
-  const username = credentials.username.trim();
-  const body = await requestJson(credentials, {
-    method: "GET",
-    path: `/v1/kernels/list?user=${encodeURIComponent(username)}&page_size=100&page=1`,
-    action: "listing the account's notebooks",
-  });
+/** `owner/slug` refs in a list answer, whichever shape Kaggle sends; null when the page is not a listing. */
+function refsIn(body: unknown): string[] | null {
   const items = Array.isArray(body) ? body : asRecord(body)?.["kernels"];
   if (!Array.isArray(items)) return null;
   const refs: string[] = [];
@@ -420,6 +435,42 @@ export async function listNotebookRefs(credentials: KaggleCredentials): Promise<
     const slug = typeof kernel["slug"] === "string" ? kernel["slug"].toLowerCase() : "";
     if (author && slug) refs.push(`${author}/${slug}`);
   }
+  return refs;
+}
+
+const LIST_PAGE_SIZE = 100;
+const LIST_MAX_PAGES = 3;
+
+/**
+ * The notebooks Kaggle lists, as `owner/slug` refs. The documented list call is the surface a key that can push
+ * also uses, so it is the one place to check whether a notebook still exists. Passing no `user` asks for the
+ * account the key belongs to, which is how a name that does not match the key can be spotted.
+ *
+ * Answers null when Kaggle's page cannot be read, or when the page holds entries this code cannot name — an
+ * unreadable answer must never be mistaken for "this notebook does not exist".
+ */
+export async function listNotebookRefs(
+  credentials: KaggleCredentials,
+  user?: string,
+): Promise<string[] | null> {
+  const wanted = (user ?? "").trim();
+  const refs: string[] = [];
+  for (let page = 1; page <= LIST_MAX_PAGES; page += 1) {
+    const query = `page_size=${LIST_PAGE_SIZE}&page=${page}${wanted ? `&user=${encodeURIComponent(wanted)}` : ""}`;
+    const body = await requestJson(credentials, {
+      method: "GET",
+      path: `/v1/kernels/list?${query}`,
+      action: "listing the account's notebooks",
+    });
+    const pageRefs = refsIn(body);
+    if (pageRefs === null) return null;
+    refs.push(...pageRefs);
+    const items = Array.isArray(body)
+      ? body
+      : (asRecord(body)?.["kernels"] as unknown[] | undefined);
+    if (!Array.isArray(items) || items.length < LIST_PAGE_SIZE) break;
+  }
+  // Entries that carry no name would make every later comparison a false negative.
   return refs;
 }
 
@@ -750,6 +801,45 @@ async function readCapped(response: Response, limit: number): Promise<string> {
     // A dropped stream still leaves the log lines already received.
   }
   return (text + decoder.decode()).slice(0, limit);
+}
+
+/**
+ * The numeric id Kaggle needs to stop a session, looked for only when one is actually needed: the documented
+ * status call rarely carries one, the version-pinned service call sometimes does, and neither is worth asking on
+ * every poll.
+ */
+export async function findKernelSessionId(
+  credentials: KaggleCredentials,
+  notebook: { owner: string; slug: string },
+  versionLabel?: string,
+): Promise<number | null> {
+  const action = "looking for the run's session";
+  const requests: KaggleRequest[] = [
+    {
+      method: "POST",
+      path: "/v1/kernels.KernelsApiService/GetKernelSessionStatus",
+      body: {
+        userName: notebook.owner,
+        kernelSlug: notebook.slug,
+        ...(versionLabel ? { versionLabel } : {}),
+      },
+      action,
+    },
+    {
+      method: "GET",
+      path: `/v1/kernels/status?userName=${encodeURIComponent(notebook.owner)}&kernelSlug=${encodeURIComponent(notebook.slug)}`,
+      action,
+    },
+  ];
+  for (const request of requests) {
+    try {
+      const id = sessionIdOf(asRecord(await requestJson(credentials, request)));
+      if (id !== null) return id;
+    } catch (error) {
+      if (!isSurfaceRefusal(error)) throw error;
+    }
+  }
+  return null;
 }
 
 /**
