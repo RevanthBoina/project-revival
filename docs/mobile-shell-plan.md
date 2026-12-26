@@ -252,3 +252,37 @@ Deliberately absent, with reasons rather than placeholders:
 - **Queue sheet.** Runs are not linked to the chat that started them yet, so the strip opens Compute instead of
   pretending to group a queue by conversation.
 
+## 10. Phase 4, first half — the task contract and the presets
+
+A preset run is now a first-class thing the app builds, submits and reads back.
+
+- `lib/tasks/contract.ts` — `TaskKind`, `TaskStage` (`preparing/running/finishing/ready`, plus `stopped` and
+  `failed` for the endings Kaggle reports), `taskStage(status, reportedStage)` and `TaskRef`. Kaggle's own state
+  decides a stage until the notebook prints a finer one, and the notebook is believed only while the run is running.
+- `lib/tasks/progress.ts` — reads `EMPTYFACE_STAGE {json}` lines out of the log tail the app already stores. The
+  last balanced object wins; a truncated tail or an unknown stage is skipped, never guessed.
+- `lib/tasks/manifest.ts` — the record a run is made of (task, preset, repository, prompt, params, output name),
+  with the parameters the form actually offers clamped: 1–4 images, 2–5 seconds of video, five aspect ratios. The
+  manifest reaches Python as base64, so a prompt full of quotes cannot break the notebook.
+- `lib/tasks/runner.ts` — generates the notebook: installs the stack, loads the preset's repository, prints stage
+  lines, and writes `/kaggle/working/emptyface.png|mp4`. Generated rather than kept as a `.py` file because the app
+  sends source text to Kaggle and Metro cannot bundle Python: one generator, no second copy to drift.
+- `lib/agent/tools.ts` — new `kaggle_run_preset` command: takes a preset id and a prompt, refuses anything outside
+  the registry, always uses one accelerator, and tells the model in its own reply that the preset is experimental.
+  The job keeps the `TaskRef`, so `components/kaggle/TaskCard.tsx` can name the preset and draw its stages on the
+  run screen without asking Kaggle anything.
+- The system prompt now points the agent at the preset tool for images and videos instead of writing diffusion
+  code itself.
+
+Deviations from the plan, and why:
+
+- **No `stage` on the status report.** The app already fetches and stores the log tail on the run screen; parsing it
+  there costs one fewer Kaggle call per poll and leaves `gen:api` alone. The contract and the parser are the same
+  either way.
+- **No `notebooks/*.py`.** See the runner above.
+
+Still to come in Phase 4: launching a preset from `kaggle-run.tsx` and from the Models screen, and the mode chip in
+the composer that becomes useful once Image and Video exist. The acceptance test for this phase — one real preset
+run end to end — needs a live Kaggle account and a GPU; nothing in this environment can prove the generated
+notebooks run, which is why both presets stay marked experimental.
+
