@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   kaggleSnapshotOf,
   buildKaggleContext,
+  buildComposedPrompt,
   buildSystemPrompt,
   type KaggleAgentSource,
 } from "../../../expo/lib/agent/prompt";
@@ -128,5 +129,19 @@ describe("Kaggle context in the system prompt", () => {
 
     expect(prompt).toContain("No run has been started from this device yet");
     expect(buildKaggleContext(kaggleSnapshotOf(source()), NOW)).not.toContain("No run has been");
+  });
+});
+
+describe("the composer's choice in the prompt", () => {
+  it("adds nothing when the defaults are in use", () => {
+    const snapshot = kaggleSnapshotOf(source());
+    expect(buildComposedPrompt(snapshot, "", NOW)).toBe(buildSystemPrompt(snapshot, NOW));
+  });
+
+  it("appends what the person chose, after the rest of the prompt", () => {
+    const snapshot = kaggleSnapshotOf(source());
+    const prompt = buildComposedPrompt(snapshot, 'They asked for the model "other".', NOW);
+    expect(prompt.startsWith(buildSystemPrompt(snapshot, NOW))).toBe(true);
+    expect(prompt.endsWith('They asked for the model "other".')).toBe(true);
   });
 });

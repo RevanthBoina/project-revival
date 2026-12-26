@@ -21,6 +21,14 @@ import {
   type Conversation,
   type MessageStatus,
 } from "./conversation";
+import {
+  DEFAULT_COMPOSER,
+  sanitizeComposerSettings,
+  sanitizeDrafts,
+  withDraft,
+  type ComposerDrafts,
+  type ComposerSettings,
+} from "./composer";
 import { sanitizePins, togglePin } from "./pins";
 import {
   createProject,
@@ -75,6 +83,10 @@ export interface AppState {
   pinnedConversationIds: string[];
   /** This device's projects; chats point at one through `Conversation.projectId`. Never uploaded. */
   projects: Project[];
+  /** What the composer is set to for the next message: mode and model. */
+  composer: ComposerSettings;
+  /** Unfinished text per conversation, so leaving a chat or opening the sidebar loses nothing. */
+  drafts: ComposerDrafts;
   /** The account whose chats this device holds; null while chats belong to no account. */
   syncedUserId: string | null;
   kaggle: KaggleState;
@@ -105,6 +117,10 @@ interface AppStateContextValue {
   deleteProject(id: string): void;
   /** Files one chat under a project, or back into the plain history with `null`. */
   setConversationProject(conversationId: string, projectId: string | null): void;
+  /** Changes the composer's mode or model; it applies to the next message only. */
+  setComposerSettings(patch: Partial<ComposerSettings>): void;
+  /** Stores or clears the unfinished text of one conversation (`new` before a chat exists). */
+  saveDraft(key: string, text: string): void;
   startTurn(prompt: string): {
     conversationId: string;
     assistantId: string;
@@ -139,6 +155,8 @@ const initialState: AppState = {
   conversations: [],
   pinnedConversationIds: [],
   projects: [],
+  composer: DEFAULT_COMPOSER,
+  drafts: {},
   syncedUserId: null,
   kaggle: { account: null, jobs: [], artifacts: [], lastRun: null },
 };
@@ -186,6 +204,8 @@ function parseSavedState(raw: string): AppState {
     conversations,
     pinnedConversationIds,
     projects: sanitizeProjects((value as Partial<AppState>).projects),
+    composer: sanitizeComposerSettings((value as Partial<AppState>).composer),
+    drafts: sanitizeDrafts((value as Partial<AppState>).drafts),
     syncedUserId: typeof value.syncedUserId === "string" ? value.syncedUserId : null,
   };
 }
@@ -488,6 +508,25 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
     [persist],
   );
 
+  const setComposerSettings = useCallback(
+    (patch: Partial<ComposerSettings>) => {
+      const current = stateRef.current;
+      const next = sanitizeComposerSettings({ ...current.composer, ...patch });
+      persist({ ...current, composer: next });
+    },
+    [persist],
+  );
+
+  const saveDraft = useCallback(
+    (key: string, text: string) => {
+      const current = stateRef.current;
+      const drafts = withDraft(current.drafts, key, text);
+      if (drafts === current.drafts) return;
+      persist({ ...current, drafts });
+    },
+    [persist],
+  );
+
   const startTurn = useCallback(
     (prompt: string) => {
       const current = stateRef.current;
@@ -718,6 +757,8 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
       renameProject: renameProjectById,
       deleteProject: deleteProjectById,
       setConversationProject,
+      setComposerSettings,
+      saveDraft,
       startTurn,
       updateAssistant,
       setProvider,
@@ -745,6 +786,8 @@ export function EmptyFaceStateProvider({ children }: { children: ReactNode }) {
       renameProjectById,
       deleteProjectById,
       setConversationProject,
+      setComposerSettings,
+      saveDraft,
       startTurn,
       updateAssistant,
       setProvider,
