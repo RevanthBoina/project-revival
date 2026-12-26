@@ -4,7 +4,8 @@ import { SymbolView } from "expo-symbols";
 import { ActivityIndicator, Pressable, TextInput, View } from "react-native";
 
 import { Text } from "@/components/ui/Text";
-import { modelLabel, type ComposerSettings } from "@/lib/composer";
+import { modeLabel, modelLabel, type ComposerSettings } from "@/lib/composer";
+import { findModel } from "@/lib/models/registry";
 import { symbolProps } from "@/lib/symbols";
 import { useThemeColors } from "@/lib/theme";
 
@@ -18,6 +19,7 @@ export function Composer({
   canSend,
   onSend,
   onOpenModelPicker,
+  onOpenModePicker,
   onConnectProvider,
   hint,
   issue,
@@ -32,6 +34,7 @@ export function Composer({
   canSend: boolean;
   onSend(): void;
   onOpenModelPicker(): void;
+  onOpenModePicker(): void;
   onConnectProvider(): void;
   hint: string | null;
   issue: string | null;
@@ -93,6 +96,20 @@ export function Composer({
         </View>
 
         <View className="flex-row items-center gap-1.5 pb-0.5 pl-1">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Mode, ${modeLabel(settings.mode)}`}
+            accessibilityHint="Choose what this message should make"
+            className="min-h-[26px] flex-row items-center gap-1 rounded-full bg-secondary px-2 active:opacity-70"
+            onPress={onOpenModePicker}
+          >
+            <Text className="text-[12px] text-foreground">{modeLabel(settings.mode)}</Text>
+            <SymbolView
+              {...symbolProps("chevron.down", { android: "expand_more" })}
+              size={10}
+              tintColor={colors.mutedForeground}
+            />
+          </Pressable>
           {providerConnected ? (
             <Pressable
               accessibilityRole="button"
@@ -102,7 +119,11 @@ export function Composer({
               onPress={onOpenModelPicker}
             >
               <Text className="text-[12px] text-foreground" numberOfLines={1}>
-                Model: {modelLabel(settings, providerModelId)}
+                {settings.mode === "chat"
+                  ? `Model: ${modelLabel(settings, providerModelId)}`
+                  : settings.presetId
+                    ? (findModel(settings.presetId)?.label ?? settings.presetId)
+                    : "Preset: Auto"}
               </Text>
               <SymbolView
                 {...symbolProps("chevron.down", { android: "expand_more" })}

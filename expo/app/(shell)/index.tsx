@@ -24,7 +24,14 @@ import type { AgentEvent } from "@/lib/agent/tools";
 import { useEmptyFaceState } from "@/lib/app-state";
 import { useComposerClearance } from "@/lib/layout";
 import { ChatConnectionError, streamCompletion } from "@/lib/chat-api";
-import { describeForAgent, draftFor, NEW_CHAT_DRAFT_KEY } from "@/lib/composer";
+import {
+  describeForAgent,
+  draftFor,
+  modeLabel,
+  NEW_CHAT_DRAFT_KEY,
+  type ComposerMode,
+} from "@/lib/composer";
+import { modelsForTask } from "@/lib/models/registry";
 import { makeChatEvent, type ChatEvent, type ChatMessage } from "@/lib/conversation";
 import { summarizeCompute } from "@/lib/compute-summary";
 import { readProviderKey } from "@/lib/secure-provider-key";
@@ -65,6 +72,7 @@ export default function ChatScreen() {
   const [sendIssue, setSendIssue] = useState<string | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const [modelPicker, setModelPicker] = useState(false);
+  const [modePicker, setModePicker] = useState(false);
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const conversation =
     state.conversations.find((item) => item.id === state.activeConversationId) ?? null;
@@ -349,6 +357,7 @@ export default function ChatScreen() {
             canSend={canSend}
             onSend={send}
             onOpenModelPicker={() => setModelPicker(true)}
+            onOpenModePicker={() => setModePicker(true)}
             onConnectProvider={() => router.push("/provider")}
             hint={state.provider ? null : "Connect a provider to begin"}
             issue={sendIssue}
@@ -356,7 +365,63 @@ export default function ChatScreen() {
           />
         </View>
 
-        {modelPicker ? (
+        {modePicker ? (
+          <PickerSheet
+            title="Mode"
+            onClose={() => setModePicker(false)}
+            options={(["chat", "image", "video"] as ComposerMode[]).map((mode) => ({
+              key: mode,
+              label: modeLabel(mode),
+              detail:
+                mode === "chat"
+                  ? "Answer in the conversation"
+                  : `Run a ${modeLabel(mode).toLowerCase()} preset on Kaggle`,
+              selected: composer.mode === mode,
+              onPress: () => {
+                setComposerSettings({ mode });
+                setModePicker(false);
+              },
+            }))}
+          />
+        ) : null}
+
+        {modelPicker && composer.mode !== "chat" ? (
+          <PickerSheet
+            title={`${modeLabel(composer.mode)} preset`}
+            onClose={() => setModelPicker(false)}
+            options={[
+              {
+                key: "auto",
+                label: "Auto",
+                detail: `The first ${modeLabel(composer.mode).toLowerCase()} preset`,
+                selected: composer.presetId === null,
+                onPress: () => {
+                  setComposerSettings({ presetId: null });
+                  setModelPicker(false);
+                },
+              },
+              ...modelsForTask(composer.mode === "image" ? "image" : "video").map((preset) => ({
+                key: preset.id,
+                label: preset.label,
+                detail: `${preset.status} · ${preset.license}`,
+                selected: composer.presetId === preset.id,
+                onPress: () => {
+                  setComposerSettings({ presetId: preset.id });
+                  setModelPicker(false);
+                },
+              })),
+            ]}
+            footer={{
+              label: "Manage models",
+              onPress: () => {
+                setModelPicker(false);
+                router.push("/models");
+              },
+            }}
+          />
+        ) : null}
+
+        {modelPicker && composer.mode === "chat" ? (
           <PickerSheet
             title="Model"
             onClose={() => setModelPicker(false)}

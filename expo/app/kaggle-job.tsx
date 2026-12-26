@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SignInNotice } from "@/components/kaggle/SignInNotice";
 import { StatusPill } from "@/components/kaggle/StatusPill";
+import { Preview } from "@/components/media/Preview";
 import { TaskCard } from "@/components/kaggle/TaskCard";
 import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
@@ -404,6 +405,8 @@ export default function KaggleJobScreen() {
           </Button>
         ) : null}
 
+        <SavedResult jobId={job.jobId} />
+
         <View className="mt-6">
           <View className="flex-row items-center justify-between pb-2">
             <Text className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -468,11 +471,7 @@ export default function KaggleJobScreen() {
                   <View key={file.name}>
                     {index > 0 ? <View className="mx-4 h-hairline bg-border" /> : null}
                     <View className="flex-row items-center gap-3 px-4 py-3">
-                      <SymbolView
-                        {...symbolProps("doc")}
-                        size={20}
-                        tintColor={colors.mutedForeground}
-                      />
+                      <Preview name={file.name} uri={file.url} size={40} />
                       <Text className="flex-1 text-[14px] text-foreground" numberOfLines={1}>
                         {file.name}
                       </Text>
@@ -521,6 +520,25 @@ export default function KaggleJobScreen() {
           </Button>
         ) : null}
       </ScrollView>
+    </View>
+  );
+}
+
+/** The picture or clip this run saved, shown at the size the screen allows. */
+function SavedResult({ jobId }: { jobId: string }) {
+  const { state } = useEmptyFaceState();
+  const saved = state.kaggle.artifacts
+    .filter((artifact) => artifact.jobId === jobId && artifact.uri)
+    .sort((a, b) => b.savedAt - a.savedAt);
+  const image = saved.find((artifact) => /\.(png|jpe?g|webp|gif)$/i.test(artifact.name));
+  if (!image) return null;
+
+  return (
+    <View className="mt-4 overflow-hidden rounded-card bg-card">
+      <Preview name={image.name} uri={image.uri} size={220} fill />
+      <Text className="px-4 py-2 text-[13px] text-muted-foreground" numberOfLines={1}>
+        {image.name} · saved to Library
+      </Text>
     </View>
   );
 }

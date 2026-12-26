@@ -3,6 +3,7 @@ import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useState } from "react";
 import { FlatList, Platform, Pressable, View } from "react-native";
 
+import { Preview } from "@/components/media/Preview";
 import { AppBar } from "@/components/navigation/AppBar";
 import { EmptyState } from "@/components/native";
 import { Text } from "@/components/ui/Text";
@@ -10,6 +11,13 @@ import { useToast } from "@/components/ui/Toast";
 import { useEmptyFaceState } from "@/lib/app-state";
 import { useComposerClearance } from "@/lib/layout";
 import { artifactExists, deleteArtifactFile, openArtifact } from "@/lib/kaggle-files";
+import {
+  artifactsIn,
+  availableFilters,
+  librarySummary,
+  LIBRARY_FILTERS,
+  type LibraryFilter,
+} from "@/lib/library";
 import { formatBytes, relativeTime, type SavedArtifact } from "@/lib/kaggle";
 import { symbolProps } from "@/lib/symbols";
 import { useThemeColors } from "@/lib/theme";
@@ -21,6 +29,7 @@ export default function LibraryScreen() {
   const barClearance = useComposerClearance();
   const { ready, state, removeKaggleArtifact } = useEmptyFaceState();
   const [issue, setIssue] = useState<string | null>(null);
+  const [filter, setFilter] = useState<LibraryFilter>("all");
 
   const kaggleAccount = state.kaggle.account;
 
@@ -28,6 +37,9 @@ export default function LibraryScreen() {
     () => [...state.kaggle.artifacts].sort((a, b) => b.savedAt - a.savedAt),
     [state.kaggle.artifacts],
   );
+  const shown = useMemo(() => artifactsIn(artifacts, filter), [artifacts, filter]);
+  const filters = useMemo(() => availableFilters(artifacts), [artifacts]);
+  const summary = useMemo(() => librarySummary(artifacts), [artifacts]);
   const jobIds = useMemo(
     () => new Set(state.kaggle.jobs.map((job) => job.jobId)),
     [state.kaggle.jobs],
@@ -86,17 +98,45 @@ export default function LibraryScreen() {
             ? {
                 label: "Create a Kaggle notebook",
                 icon: "plus.circle.fill",
-                onPress: () => router.push("/kaggle-run"),
+                onPress: () => router.push("/kaggle-preset"),
               }
             : undefined
         }
       />
 
       {artifacts.length > 0 ? (
-        <Text className="px-5 pb-2 text-sm text-muted-foreground">
-          {artifacts.length === 1 ? "1 saved file" : `${artifacts.length} saved files`} from Kaggle
-          runs
-        </Text>
+        <>
+          <Text className="px-5 pb-2 text-sm text-muted-foreground">
+            {artifacts.length === 1 ? "1 saved file" : `${artifacts.length} saved files`} from
+            Kaggle runs{summary ? ` · ${summary}` : ""}
+          </Text>
+          {filters.length > 2 ? (
+            <View className="flex-row gap-2 px-4 pb-3">
+              {LIBRARY_FILTERS.filter((option) => filters.includes(option.value)).map((option) => {
+                const selected = option.value === filter;
+                return (
+                  <Pressable
+                    key={option.value}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    className={`min-h-[32px] flex-1 items-center justify-center rounded-full px-2 ${
+                      selected ? "bg-primary" : "bg-secondary active:opacity-70"
+                    }`}
+                    onPress={() => setFilter(option.value)}
+                  >
+                    <Text
+                      className={`text-[13px] font-medium ${
+                        selected ? "text-primary-foreground" : "text-foreground"
+                      }`}
+                    >
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+        </>
       ) : null}
 
       {issue ? (
@@ -105,7 +145,13 @@ export default function LibraryScreen() {
         </Text>
       ) : null}
 
-      {artifacts.length === 0 ? (
+      {artifacts.length > 0 && shown.length === 0 ? (
+        <EmptyState
+          title="Nothing of that kind"
+          description="No saved file matches this filter. Choose All to see everything in Library."
+          action={{ label: "Show all files", onPress: () => setFilter("all") }}
+        />
+      ) : artifacts.length === 0 ? (
         <EmptyState
           title="Nothing saved yet"
           systemImage="photo"
@@ -114,17 +160,17 @@ export default function LibraryScreen() {
             kaggleAccount
               ? {
                   label: "Create a Kaggle notebook",
-                  onPress: () => router.push("/kaggle-run"),
+                  onPress: () => router.push("/kaggle-preset"),
                 }
               : { label: "Open Kaggle compute", onPress: () => router.push("/kaggle") }
           }
         />
       ) : (
         <FlatList
-          data={artifacts}
+          data={shown}
           keyExtractor={(item) => item.id}
           contentContainerStyle={{ paddingBottom: Platform.OS === "web" ? barClearance : 32 }}
-          ItemSeparatorComponent={() => <View className="ml-[64px] h-hairline bg-border" />}
+          ItemSeparatorComponent={() => <View className="ml-[72px] h-hairline bg-border" />}
           renderItem={({ item }) => (
             <View className="flex-row items-center gap-3 px-5 py-3">
               <Pressable

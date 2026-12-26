@@ -235,6 +235,21 @@ export default function KaggleRunScreen() {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 32 }}
         >
+          <Pressable
+            accessibilityRole="button"
+            className="mb-5 min-h-[44px] flex-row items-center gap-2 self-start rounded-control bg-primary/15 px-3 active:bg-primary/20"
+            onPress={() => router.push("/kaggle-preset")}
+          >
+            <SymbolView
+              {...symbolProps("sparkles", { android: "auto_awesome" })}
+              size={15}
+              tintColor={colors.primary}
+            />
+            <Text className="text-[14px] font-semibold text-primary">
+              Start from a preset instead
+            </Text>
+          </Pressable>
+
           {!signedIn ? (
             <SignInNotice
               className="mb-5"

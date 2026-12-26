@@ -7,11 +7,17 @@ export type ComposerMode = "chat" | "image" | "video";
 
 export interface ComposerSettings {
   mode: ComposerMode;
-  /** null means Auto: whatever model the connected provider is configured with. */
+  /** The chat model for Chat mode; null means Auto, the provider's own model. */
   modelId: string | null;
+  /** The preset an Image or Video message runs; null means the first preset for that task. */
+  presetId: string | null;
 }
 
-export const DEFAULT_COMPOSER: ComposerSettings = { mode: "chat", modelId: null };
+export const DEFAULT_COMPOSER: ComposerSettings = {
+  mode: "chat",
+  modelId: null,
+  presetId: null,
+};
 
 const MODES: readonly ComposerMode[] = ["chat", "image", "video"];
 
@@ -28,6 +34,10 @@ export function sanitizeComposerSettings(value: unknown): ComposerSettings {
     modelId:
       typeof saved.modelId === "string" && saved.modelId.trim().length > 0
         ? saved.modelId.trim()
+        : null,
+    presetId:
+      typeof saved.presetId === "string" && saved.presetId.trim().length > 0
+        ? saved.presetId.trim()
         : null,
   };
 }
@@ -52,9 +62,13 @@ export function describeForAgent(
 ): string {
   const lines: string[] = [];
   if (settings.mode !== "chat") {
-    lines.push(`The person chose ${modeLabel(settings.mode)} mode for this message.`);
+    lines.push(
+      settings.presetId
+        ? `The person chose ${modeLabel(settings.mode)} mode with the "${settings.presetId}" preset; start it with kaggle_run_preset.`
+        : `The person chose ${modeLabel(settings.mode)} mode; start it with kaggle_run_preset.`,
+    );
   }
-  if (settings.modelId && settings.modelId !== providerModelId) {
+  if (settings.mode === "chat" && settings.modelId && settings.modelId !== providerModelId) {
     lines.push(
       `They asked for the model "${settings.modelId}" rather than the configured default (${providerModelId ?? "none"}).`,
     );

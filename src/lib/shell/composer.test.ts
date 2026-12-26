@@ -17,10 +17,13 @@ describe("composer settings", () => {
   });
 
   it("keeps a saved mode and model, dropping nonsense", () => {
-    expect(sanitizeComposerSettings({ mode: "image", modelId: " flux.1-schnell " })).toEqual({
-      mode: "image",
-      modelId: "flux.1-schnell",
-    });
+    expect(
+      sanitizeComposerSettings({
+        mode: "image",
+        modelId: " gpt-4o ",
+        presetId: " flux.1-schnell ",
+      }),
+    ).toEqual({ mode: "image", modelId: "gpt-4o", presetId: "flux.1-schnell" });
     expect(sanitizeComposerSettings({ mode: "telepathy", modelId: "  " })).toEqual(
       DEFAULT_COMPOSER,
     );
@@ -34,17 +37,38 @@ describe("composer settings", () => {
 describe("what the composer tells the agent", () => {
   it("adds nothing when the defaults are in use", () => {
     expect(describeForAgent(DEFAULT_COMPOSER, "gpt-4o-mini")).toBe("");
-    expect(describeForAgent({ mode: "chat", modelId: "gpt-4o-mini" }, "gpt-4o-mini")).toBe("");
+    expect(
+      describeForAgent({ mode: "chat", modelId: "gpt-4o-mini", presetId: null }, "gpt-4o-mini"),
+    ).toBe("");
   });
 
-  it("names a mode that is not Chat", () => {
-    expect(describeForAgent({ mode: "image", modelId: null }, "gpt-4o-mini")).toContain(
-      "Image mode",
+  it("names a mode that is not Chat, and the tool it implies", () => {
+    const line = describeForAgent({ mode: "image", modelId: null, presetId: null }, "gpt-4o-mini");
+    expect(line).toContain("Image mode");
+    expect(line).toContain("kaggle_run_preset");
+  });
+
+  it("names the preset the person picked", () => {
+    const line = describeForAgent(
+      { mode: "video", modelId: null, presetId: "wan2.1-t2v-1.3b" },
+      "gpt-4o-mini",
     );
+    expect(line).toContain("wan2.1-t2v-1.3b");
+  });
+
+  it("ignores a chat model while an image is being made", () => {
+    const line = describeForAgent(
+      { mode: "image", modelId: "other-model", presetId: null },
+      "gpt-4o-mini",
+    );
+    expect(line).not.toContain("other-model");
   });
 
   it("names a model that differs from the configured default", () => {
-    const line = describeForAgent({ mode: "chat", modelId: "other-model" }, "gpt-4o-mini");
+    const line = describeForAgent(
+      { mode: "chat", modelId: "other-model", presetId: null },
+      "gpt-4o-mini",
+    );
     expect(line).toContain("other-model");
     expect(line).toContain("gpt-4o-mini");
   });

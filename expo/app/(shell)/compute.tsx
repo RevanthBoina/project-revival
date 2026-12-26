@@ -73,7 +73,7 @@ export default function ComputeScreen() {
         action={{
           label: "Start a run",
           icon: "plus.circle.fill",
-          onPress: () => router.push("/kaggle-run"),
+          onPress: () => router.push("/kaggle-preset"),
         }}
       />
       <ScrollView
